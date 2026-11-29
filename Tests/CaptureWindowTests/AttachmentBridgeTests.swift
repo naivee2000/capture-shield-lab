@@ -143,8 +143,8 @@ import CaptureCore
             await controller.images.confirm()
             try await wait(controller.webView, "window.changes === \(attempt)")
             try await waitPhase(controller, .visible)
-            // Repeating confirmation without a new preview must not duplicate it.
-            await controller.images.confirm()
+            // Even a repeated callback retaining the previous pixels must be ignored.
+            await controller.images.confirm(cropped: image)
             let filenames = try #require(try await controller.webView.evaluateJavaScript("[...document.querySelectorAll('#attachments [aria-haspopup]')].map(e=>e.getAttribute('aria-label'))") as? [String])
             #expect(filenames.count == (removePrevious ? 1 : attempt))
             let last = try #require(filenames.last)
@@ -387,5 +387,13 @@ import CaptureCore
         try await wait(controller.webView, "window.bytes > 0")
         let count = try await controller.webView.evaluateJavaScript("window.changes") as? Int
         #expect(count == 1)
+    }
+}
+
+
+@MainActor private extension ImageAttachmentCoordinator {
+    func confirm() async {
+        guard let image else { return }
+        await confirm(cropped: image)
     }
 }

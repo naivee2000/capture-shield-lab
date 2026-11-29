@@ -75,6 +75,28 @@ import CaptureCore
         let maximum = WindowPlacement.resizedFromTopLeft(start, delta: CGSize(width: 9000, height: 9000), visibleFrame: screen)
         #expect(screen.contains(maximum) && maximum.minX == start.minX && maximum.maxY == start.maxY)
     }
+    @Test func stabilityFailedCropDoesNotCallTheUploadHandler() {
+        let preview = ImagePreview(image: ChatPreview.sampleImage(), crop: { _, _ in nil })
+        let canvas = preview.canvas
+        canvas.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
+        func event(_ type: NSEvent.EventType, _ point: CGPoint) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: canvas.convert(point, to: nil),
+                modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        let rect = canvas.imageRect
+        canvas.mouseDown(with: event(.leftMouseDown, CGPoint(x: rect.midX, y: rect.midY)))
+        canvas.mouseUp(with: event(.leftMouseUp, CGPoint(x: rect.midX+20, y: rect.midY+20)))
+        var images: [CGImage] = []
+        preview.add = { images.append($0) }
+        preview.addImage()
+        #expect(images.isEmpty)
+        #expect(preview.canConfirm)
+        canvas.reset()
+        preview.addImage()
+        #expect(images.count == 1)
+        #expect(images.first?.width == canvas.image.width)
+    }
     @Test func resizingAndFocusingPreviewPreservesTheSelectedImagePixels() throws {
         let canvas = CropCanvas(image: ChatPreview.sampleImage())
         #expect(!canvas.mouseDownCanMoveWindow)
@@ -88,17 +110,17 @@ import CaptureCore
         }
         canvas.mouseDown(with: event(.leftMouseDown, CGPoint(x: rect.minX + rect.width * 0.2, y: rect.minY + rect.height * 0.2)))
         canvas.mouseUp(with: event(.leftMouseUp, CGPoint(x: rect.minX + rect.width * 0.6, y: rect.minY + rect.height * 0.6)))
-        let before = canvas.croppedImage
+        let before = try canvas.confirmedImage()
         #expect(before.width < canvas.image.width)
         let focus = CGPoint(x: rect.midX, y: rect.midY)
         canvas.mouseDown(with: event(.leftMouseDown, focus))
         canvas.mouseUp(with: event(.leftMouseUp, focus))
-        #expect(canvas.croppedImage.width == before.width)
+        #expect(try canvas.confirmedImage().width == before.width)
         canvas.setFrameSize(NSSize(width: 400, height: 280))
-        #expect(canvas.croppedImage.width == before.width)
-        #expect(canvas.croppedImage.height == before.height)
-        #expect(canvas.croppedImage.dataProvider?.data == before.dataProvider?.data)
+        #expect(try canvas.confirmedImage().width == before.width)
+        #expect(try canvas.confirmedImage().height == before.height)
+        #expect(try canvas.confirmedImage().dataProvider?.data == before.dataProvider?.data)
         canvas.reset()
-        #expect(canvas.croppedImage.width == canvas.image.width)
+        #expect(try canvas.confirmedImage().width == canvas.image.width)
     }
 }

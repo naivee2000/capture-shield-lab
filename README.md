@@ -3,10 +3,13 @@
 A native ChatGPT web window and a separate macOS capture-protection lab. Can the window remain visible locally while disappearing from a full-display capture?
 
 **Experimental. No universal invisibility claim.**
-Version **0.6.8 / build 17** adds Return/keypad Enter in image previews, keeps crops intact when resizing, and uses an ordinary-arrow in-window resize grip in Legacy. Normal keeps native edge resizing. The duplicate native Sidebar control is removed; use the website's Home hover/history entry. See [behavior and verification](docs/interaction-068.md). No message is sent by image confirmation.
+**Version 0.6.9 / build 18** fixes the first Record after launch, cancelling a screenshot retake, crop failure handling and window commands during local login reset. Open **Compatibility…** to check the running app version, build and source commit after updating.
 
-The packaged suite passed **14 scenarios in three sequential rounds** on actual **macOS 15.8.2, 26.7.2 and 27.0.1**, including the new image keys and Legacy grip. Exact native, packaged-app and receiver results for this release are recorded separately in [the release ledger](docs/validation-interaction-068.json). Real ChatGPT and independent receiver checks remain separate; these results do not certify every OS update.
+- Press **Record** or **Cmd-Shift-R** once to start with a uniquely matched saved audio application. If you need to choose a source, select it in Audio settings and press Record. Opening the panel or refreshing its sources only updates the list.
+- In an image preview, **Cancel** or **Esc** also cancels a pending retake. A failed retake keeps the previous preview. If a selected crop cannot be produced, adjust it and try again. Use **Reset crop** to explicitly choose the full image. Return and keypad Enter add the confirmed pixels to the draft.
+- Window commands become available again when the new chat window is ready after clearing local login data.
 
+See [compatibility results](docs/compatibility.md) for release-specific verification and the earlier [0.6.8 interaction checks](docs/interaction-068.md).
 
 **Operator feedback:** Teams desktop entire-screen sharing from macOS 26.6.2 (25G83), viewed in Chrome: Normal visible, Legacy hidden, but Pinyin candidates visible. Receiver retesting of the candidate-panel repair is pending; this is not a blanket privacy guarantee.
 

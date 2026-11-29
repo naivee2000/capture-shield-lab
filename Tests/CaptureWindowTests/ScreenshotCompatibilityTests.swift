@@ -13,10 +13,13 @@ import CaptureCore
 }
 @MainActor private final class TestScreenshotBackend: ScreenshotBackend {
     let engine = ScreenshotEngine.compatible
+    var gate: SpeechTestGate?
     var calls = 0
     var error: Error?
     func capture(displayID: CGDirectDisplayID) async throws -> CGImage {
         calls += 1
+        let error = self.error
+        await gate?.wait()
         if let error { throw error }
         return try ImagePreparation.decode(ImagePipelineTests.fixture())
     }
@@ -79,5 +82,69 @@ import CaptureCore
         controller.applyPreferences(ChatPreferences(mode: .normal, screenshotMode: .compatible))
         #expect(controller.window?.attachedSheet?.sharingType == .readOnly)
         #expect(controller.window?.attachedSheet?.alphaValue == 1)
+    }
+}
+
+extension ScreenshotCompatibilityTests {
+    @Test func stabilityCancelledRetakeCannotReplaceNextScreenshot() async throws {
+        _ = NSApplication.shared
+        let prefs = FixturePreferences(); defer { prefs.clear() }
+        let backend = TestScreenshotBackend(), oldGate = SpeechTestGate()
+        backend.gate = oldGate
+        let service = ScreenshotService(defaults: prefs.defaults, permission: TestPermission(granted: true), backendFactory: { _ in backend })
+        let config = WKWebViewConfiguration(); config.websiteDataStore = .nonPersistent()
+        let window = ChatWindow(configuration: config, isMain: false, preferences: .init(mode: .normal),
+                                defaults: prefs.defaults, preview: true, screenshots: service)
+        defer { window.images.close(); window.closeTestFixture() }
+        window.images.prepare(ChatPreview.sampleImage())
+        let first = try #require(window.window?.contentView?.subviews.compactMap { $0 as? ImagePreview }.first)
+        first.retake?()
+        let oldTask = try #require(window.screenshotTask)
+        for _ in 0..<100 where !oldGate.entered { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(oldGate.entered)
+        first.cancelOperation(nil)
+        backend.gate = nil
+        window.captureScreenshot(displayID: 1)
+        await window.screenshotTask?.value
+        let next = try #require(window.images.image)
+        oldGate.release()
+        await oldTask.value
+        #expect(window.images.image === next)
+        #expect(window.images.isPreviewPresented)
+        #expect(backend.calls == 2)
+        // A subsequent Retake failure must keep the same preview and selection.
+        let retained = try #require(window.window?.contentView?.subviews.compactMap { $0 as? ImagePreview }.first)
+        backend.error = NSError(domain: "fixture", code: 2)
+        retained.retake?()
+        await window.screenshotTask?.value
+        #expect(window.images.image === next)
+        #expect(retained.superview != nil && retained.canConfirm)
+    }
+
+    @Test(arguments: [false, true])
+    func stabilityCancelRetakeRejectsLateResult(failure: Bool) async throws {
+        _ = NSApplication.shared
+        let prefs = FixturePreferences(); defer { prefs.clear() }
+        let backend = TestScreenshotBackend()
+        backend.gate = SpeechTestGate()
+        if failure { backend.error = NSError(domain: "fixture", code: 1) }
+        let service = ScreenshotService(defaults: prefs.defaults, permission: TestPermission(granted: true), backendFactory: { _ in backend })
+        let config = WKWebViewConfiguration(); config.websiteDataStore = .nonPersistent()
+        let window = ChatWindow(configuration: config, isMain: false, preferences: .init(mode: .normal),
+                                defaults: prefs.defaults, preview: true, screenshots: service)
+        defer { window.images.close(); window.closeTestFixture() }
+        window.images.prepare(ChatPreview.sampleImage())
+        let preview = try #require(window.window?.contentView?.subviews.compactMap { $0 as? ImagePreview }.first)
+        preview.retake?()
+        let pending = try #require(window.screenshotTask)
+        for _ in 0..<100 where backend.gate?.entered != true { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(backend.calls == 1)
+        #expect(!preview.canConfirm)
+        preview.cancelOperation(nil)
+        #expect(!window.images.isPreviewPresented)
+        backend.gate?.release()
+        await pending.value
+        #expect(!window.images.isPreviewPresented)
+        #expect(window.window?.isVisible == false)
     }
 }

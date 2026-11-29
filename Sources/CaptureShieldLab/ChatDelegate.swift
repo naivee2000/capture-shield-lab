@@ -3,8 +3,8 @@ import WebKit
 import Carbon
 import CaptureCore
 
-@MainActor final class ChatDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
-    private var main: ChatWindow!
+@MainActor final class ChatDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
+    private(set) var main: ChatWindow!
     private var popups: [ChatWindow] = []
     private var hotKey: EventHotKeyRef?
     private var screenshotHotKey: EventHotKeyRef?
@@ -28,9 +28,9 @@ import CaptureCore
     private let defaults: UserDefaults
     private var preferences: ChatPreferences
 
-    init(preview: Bool = false) {
+    init(preview: Bool = false, defaults customDefaults: UserDefaults? = nil) {
         self.preview = preview
-        let defaults = preview ? UserDefaults(suiteName: "\(Bundle.main.bundleIdentifier ?? "CaptureShield").preview")! : .standard
+        let defaults = customDefaults ?? (preview ? UserDefaults(suiteName: "\(Bundle.main.bundleIdentifier ?? "CaptureShield").preview")! : .standard)
         self.defaults = defaults; preferences = ChatPreferences.load(from: defaults)
         super.init()
     }
@@ -39,13 +39,10 @@ import CaptureCore
         PanelSharingProtection.configure(legacy: preferences.mode == .legacy)
         AttachmentTemporaryStore.cleanAbandoned()
         installMenu()
-        let config = WKWebViewConfiguration(); config.websiteDataStore = preview ? .nonPersistent() : .default()
-        main = ChatWindow(configuration: config, isMain: true, preferences: preferences, defaults: defaults, preview: preview)
-        wire(main)
+        installMain(using: preview ? .nonPersistent() : .default())
         let osChanged = SystemCompatibility.recordOSBuild(SystemCompatibility.osBuild, in: defaults)
         let webKitChanged = SystemCompatibility.recordWebKitBuild(WebBackgroundCompatibility.runtimeVersion, in: defaults)
         if osChanged || webKitChanged { main.noteOSUpgrade() }
-        _ = main.speech
         registerShortcut()
         main.present(); main.goHome()
         pasteMonitor = PlainTextPaste.installMonitor()
@@ -114,8 +111,8 @@ import CaptureCore
         if next.mode == .normal {
             RunLoop.main.perform(inModes: [.default]) { [weak self] in
                 MainActor.assumeIsolated {
-                    guard let self, !self.clearing, self.preferences.mode == .normal else { return }
-                    let controllers = [self.main!] + self.popups
+                    guard let self, !self.clearing, let main = self.main, self.preferences.mode == .normal else { return }
+                    let controllers = [main] + self.popups
                     let restored = controllers.map { controller in
                         guard let window = controller.window else { return false }
                         return WindowProtection.reconcileAfterDisplay(window, mode: .normal)
@@ -158,37 +155,62 @@ import CaptureCore
         hiddenWindows.removeAll()
     }
     @objc func toggleVisibility() {
-        if ([main!] + popups).contains(where: { $0.window?.isVisible == true && $0.window?.isMiniaturized == false }) { hideAll() }
+        guard !clearing, let main else { return }
+        if ([main] + popups).contains(where: { $0.window?.isVisible == true && $0.window?.isMiniaturized == false }) { hideAll() }
         else { showAll() }
     }
     @objc private func clearLogin() {
-        guard !clearing, let window = main.window, window.attachedSheet == nil else { return }
+        guard !clearing, let window = main?.window, window.attachedSheet == nil else { return }
         let alert = NSAlert(); alert.messageText = "Clear login data on this Mac?"
         alert.informativeText = "This closes chat popups and clears this app's cookies and website storage. Cloud conversations are not deleted. Unsaved input will be lost."
         alert.addButton(withTitle: "Cancel"); alert.addButton(withTitle: "Clear local data")
         main.configureAppearance(of: alert.window)
         alert.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .alertSecondButtonReturn else { return }
-            self.clearing = true; self.cursor.disable(); self.main.speech.shutdown()
-            ([self.main!] + self.popups).forEach { $0.cancelScreenshot(); $0.images.close() }
-            for popup in self.popups { popup.webView.stopLoading(); popup.window?.orderOut(nil) }
-            self.popups.removeAll(); self.hiddenWindows.removeAll()
-            self.main.webView.stopLoading(); self.main.window?.orderOut(nil)
-            let old = self.main!
-            // Destroy all old views before reopening, so back/forward history cannot restore a signed-in page.
-            self.main = nil
-            old.webView.navigationDelegate = nil; old.webView.uiDelegate = nil
-            let store = old.webView.configuration.websiteDataStore
-            store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) { [weak self] in
-                guard let self else { return }
-                let config = WKWebViewConfiguration(); config.websiteDataStore = store
-                self.main = ChatWindow(configuration: config, isMain: true, preferences: self.preferences,
-                                       defaults: self.defaults, preview: self.preview)
-                self.wire(self.main); _ = self.main.speech; self.clearing = false
-                self.main.present(); self.main.goHome()
-            }
+            self.clearConfirmedLogin()
         }
     }
+
+    func clearConfirmedLogin(removeData: (WKWebsiteDataStore, @escaping @MainActor @Sendable () -> Void) -> Void = { store, done in
+        store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast, completionHandler: done)
+    }) {
+        guard !clearing, let old = main else { return }
+        clearing = true
+        cursor.disable()
+        old.speech.shutdown()
+        for controller in [old] + popups {
+            controller.cancelScreenshot()
+            controller.images.close()
+            controller.webView.stopLoading()
+            controller.window?.orderOut(nil)
+            controller.webView.navigationDelegate = nil
+            controller.webView.uiDelegate = nil
+        }
+        popups.removeAll()
+        hiddenWindows.removeAll()
+        main = nil
+        let store = old.webView.configuration.websiteDataStore
+        removeData(store) { [weak self] in
+            guard let self, self.clearing else { return }
+            self.installMain(using: store)
+            self.clearing = false
+            self.main.present()
+            self.main.goHome()
+        }
+    }
+
+    func installMain(using store: WKWebsiteDataStore) {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = store
+        let delayedRetake = preview && !store.isPersistent &&
+            Bundle.main.bundleIdentifier?.hasPrefix("dev.naivee2000.captureshield.uitest.") == true &&
+            ProcessInfo.processInfo.environment["CAPTURESHIELD_UI_DELAYED_RETAKE"] == "1"
+        main = ChatWindow(configuration: config, isMain: true, preferences: preferences, defaults: defaults,
+                          preview: preview, screenshots: delayedRetake ? PreviewRetake() : nil)
+        wire(main)
+        _ = main.speech
+    }
+
     private func registerShortcut() {
         var specs = [EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),
                      EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased))]
@@ -225,15 +247,17 @@ import CaptureCore
             shortcutWarning = message; main.setShortcutWarning(message)
         }
     }
-    private func activeChat() -> ChatWindow {
-        popups.first { $0.window === NSApp.keyWindow || $0.window === NSApp.keyWindow?.sheetParent } ?? main
+    private func activeChat() -> ChatWindow? {
+        guard !clearing, let main else { return nil }
+        return popups.first { $0.window === NSApp.keyWindow || $0.window === NSApp.keyWindow?.sheetParent } ?? main
     }
     private func refreshCursorButtons() {
         guard main != nil else { return }
         ([main!] + popups).forEach { $0.updateCursorButton(enabled: cursor.enabled, available: cursor.available) }
     }
     @objc private func toggleCursor() {
-        guard cursor.available else { activeChat().setStatus("Private Cursor is not receiver-verified. Its experiment is available only in --chat-preview."); return }
+        guard let controller = activeChat() else { return }
+        guard cursor.available else { controller.setStatus("Private Cursor is not receiver-verified. Its experiment is available only in --chat-preview."); return }
         cursor.toggle(legacy: preferences.mode == .legacy)
     }
     private func handleKey(_ event: NSEvent) -> NSEvent? {
@@ -278,10 +302,10 @@ import CaptureCore
         }
         return event
     }
-    @objc private func loadSampleImage() { if preview { activeChat().images.prepare(ChatPreview.sampleImage()) } }
+    @objc private func loadSampleImage() { if preview { activeChat()?.images.prepare(ChatPreview.sampleImage()) } }
     @objc private func inspectAttachmentControls() {
         guard ProcessInfo.processInfo.environment["CAPTURESHIELD_ATTACHMENT_DIAGNOSTICS"] == "1" else { return }
-        let controller = activeChat()
+        guard let controller = activeChat() else { return }
         Task {
             let metadata = await AttachmentPageBridge.controlDiagnostics(in: controller.webView, preview: preview)
             try? FileHandle.standardError.write(contentsOf: Data(("CAPTURESHIELD_ATTACHMENT " + metadata + "\n").utf8))
@@ -298,15 +322,18 @@ import CaptureCore
     }
     @objc private func showCompatibility() {
         guard !clearing, main != nil else { return }
-        activeChat().showCompatibility()
+        activeChat()?.showCompatibility()
     }
     @objc private func takeScreenshot() {
-        guard !clearing, main != nil, NSApp.modalWindow == nil, activeChat().window?.attachedSheet == nil else { return }
-        activeChat().captureScreenshot()
+        guard !clearing, main != nil, NSApp.modalWindow == nil, activeChat()?.window?.attachedSheet == nil else { return }
+        activeChat()?.captureScreenshot()
     }
     @objc private func captureDisplay(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? NSNumber, main != nil, !clearing else { return }
-        activeChat().captureScreenshot(displayID: id.uint32Value)
+        activeChat()?.captureScreenshot(displayID: id.uint32Value)
+    }
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        item.action == #selector(quit) || (!clearing && main != nil)
     }
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
@@ -347,7 +374,10 @@ import CaptureCore
         NSApp.mainMenu = bar
     }
     @objc private func quit() { NSApp.terminate(nil) }
-    @objc private func pasteText() { PlainTextPaste.insert(into: NSApp.keyWindow) }
+    @objc private func pasteText() {
+        guard !clearing, main != nil else { return }
+        PlainTextPaste.insert(into: NSApp.keyWindow)
+    }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !clearing { showAll() }; return false
     }

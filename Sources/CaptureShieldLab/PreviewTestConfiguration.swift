@@ -1,3 +1,5 @@
+import CoreGraphics
+import CaptureCore
 import Foundation
 
 /// XCTest's runner and the application may have different preferences containers.
@@ -30,5 +32,17 @@ enum PreviewTestConfiguration {
         defaults.set(seed.presentationLayout ?? false, forKey: "PreviewPresentationRail")
         defaults.set(seed.token.uuidString, forKey: "UITestSeedToken")
         return true
+    }
+}
+
+
+/// Offline fixture for cancelling a pending retake through the packaged UI.
+/// Returning pixels even after cancellation exercises the window's late-result guard.
+@MainActor struct PreviewRetake: ScreenshotProviding {
+    var permissionGranted: Bool { false }
+    var lastFailure: CaptureFailure? { nil }
+    func capture(displayID: CGDirectDisplayID?, mode: ScreenshotMode) async throws -> CGImage {
+        try? await Task.sleep(for: .seconds(20))
+        return ChatPreview.sampleImage()
     }
 }

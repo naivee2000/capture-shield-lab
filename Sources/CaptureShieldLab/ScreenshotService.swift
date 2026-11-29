@@ -76,7 +76,13 @@ struct ScreenshotError: LocalizedError {
     }
 }
 
-@MainActor final class ScreenshotService {
+@MainActor protocol ScreenshotProviding {
+    var permissionGranted: Bool { get }
+    var lastFailure: CaptureFailure? { get }
+    func capture(displayID: CGDirectDisplayID?, mode: ScreenshotMode) async throws -> CGImage
+}
+
+@MainActor final class ScreenshotService: ScreenshotProviding {
     private let defaults: UserDefaults
     private let permission: any ScreenCapturePermissionChecking
     private let backendFactory: @MainActor (ScreenshotEngine) -> any ScreenshotBackend

@@ -21,6 +21,7 @@ import XCTest
             throw NSError(domain: "Previous isolated test instance is still running", code: 2)
         }
         app.launchEnvironment["CAPTURESHIELD_UI_METADATA"] = metadataURL.path
+        if name.contains("CropThreeImages") { app.launchEnvironment["CAPTURESHIELD_UI_DELAYED_RETAKE"] = "1" }
         testToken = UUID().uuidString
         let seed: [String: Any] = ["token": testToken, "compact": name.contains("Compact"),
                                   "speechFailure": name.contains("RetainedError"),
@@ -53,6 +54,17 @@ import XCTest
             XCTAssertTrue(app.buttons["Deliberately absent UI marker"].exists, "Negative control must fail")
         }
         relaunch()
+        app.activate()
+        app.menuBars.firstMatch.menuBarItems["CaptureShieldLab"].click()
+        app.menuItems["Clear local login…"].click()
+        let oldID = try XCTUnwrap(mainWindow()["windowID"] as? Int)
+        app.sheets.firstMatch.buttons["Clear local data"].click()
+        wait("Fresh main window after clearing temporary website data") {
+            guard let windows = self.record()["windows"] as? [[String: Any]] else { return false }
+            let visible = windows.filter { $0["identifier"] as? String == "chat-window" && $0["visible"] as? Bool == true }
+            return visible.count == 1 && visible.first?["windowID"] as? Int != oldID && self.editor.isHittable
+        }
+        editor.click(); editor.typeText("Fresh offline draft"); draftContains("Fresh offline draft")
     }
     func testPresentationHistoryAndReadOnlyPageCheck() throws {
         editor.click(); editor.typeText("Preserve presentation draft 8642")
@@ -329,7 +341,11 @@ import XCTest
         app.webViews.buttons["Remove file"].firstMatch.click()
         waitText("Images: 2 · Sends: 0")
         loadImage(); click("image-add"); waitText("Images: 3 · Sends: 0")
-        loadImage(); click("image-cancel"); waitText("Images: 3 · Sends: 0")
+        loadImage(); click("image-retake")
+        wait("Retake disables confirmation") { !self.app.buttons["image-add"].isEnabled }
+        click("image-cancel")
+        wait("Retake preview dismissed") { !self.app.buttons["image-add"].exists }
+        waitText("Images: 3 · Sends: 0")
         draftContains("8642")
         mainUI.radioButtons["Legacy"].click()
         wait("Attached images survive Legacy") { self.mainWindow()["sharing"] as? Int == 0 }
@@ -461,8 +477,8 @@ import XCTest
     func testSpeechUIAppendCancelAndPreserveImage() throws {
         editor.click(); editor.typeText("Existing speech draft")
         loadImage(); click("image-add"); waitText("Images: 1 · Sends: 0")
-        click("toolbar-transcript")
-        wait("Synthetic source ready") { self.app.buttons["speech-record"].isEnabled }
+        // First Record after launch must discover the saved fixture source itself.
+        XCTAssertFalse(mainWindow()["speechSourceSelected"] as? Bool ?? true)
         mainUI.typeKey("r", modifierFlags: [.command, .shift])
         wait("Recording state") { self.mainWindow()["speechPhase"] as? String == "recording" && self.mainWindow()["speechRecordTitle"] as? String == "Stop" && self.app.buttons["speech-record"].isHittable }
         click("speech-cancel")
@@ -518,9 +534,7 @@ import XCTest
     func testSpeechRetainedErrorThenAnotherRecording() throws {
         editor.click(); editor.typeText("Retained repeat draft")
         loadImage(); click("image-add"); waitText("Images: 1 · Sends: 0")
-        click("toolbar-transcript")
-        wait("Source ready") { self.app.buttons["speech-record"].isEnabled }
-        click("speech-record")
+        click("toolbar-record")
         wait("First recording") { self.mainWindow()["speechPhase"] as? String == "recording" }
         click("speech-record")
         wait("Error retained and recording available") {

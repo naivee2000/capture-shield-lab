@@ -18,7 +18,10 @@ import CaptureCore
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
-    init(image: CGImage) {
+    typealias Cropper = (CGImage, CGRect) -> CGImage?
+    private let crop: Cropper
+    init(image: CGImage, crop: @escaping Cropper = { $0.cropping(to: $1) }) {
+        self.crop = crop
         self.image = image; super.init(frame: .zero)
         setAccessibilityElement(true); setAccessibilityLabel("Image crop preview. Drag a rectangle to crop.")
         setAccessibilityIdentifier("crop-canvas")
@@ -30,9 +33,11 @@ import CaptureCore
         return CGRect(x: (bounds.width - size.width * scale) / 2, y: (bounds.height - size.height * scale) / 2,
                       width: size.width * scale, height: size.height * scale)
     }
-    var croppedImage: CGImage {
-        guard let rect = selectedPixels?.integral,
-              let cropped = image.cropping(to: rect) else { return image }
+    func confirmedImage() throws -> CGImage {
+        guard let rect = selectedPixels?.integral else { return image }
+        guard let cropped = crop(image, rect) else {
+            throw ImageInputError.message("Could not crop this selection. Adjust the crop and try again.")
+        }
         return cropped
     }
     func reset() { selectedPixels = nil; start = nil; needsDisplay = true }
@@ -76,17 +81,19 @@ import CaptureCore
     var add: ((CGImage) -> Void)?
     var cancel: (() -> Void)?
     var retake: (() -> Void)?
+    private let again = NSButton(title: "Retake", target: nil, action: nil)
     private let addButton = NSButton(title: "Add to Chat ↵", target: nil, action: nil)
     var canConfirm: Bool { addButton.isEnabled && !canvas.isDragging }
     private let notice = NSTextField(wrappingLabelWithString: "Drag to crop, or keep the full image. Adding may upload it to ChatGPT; send your message yourself.")
-    init(image: CGImage) {
-        canvas = CropCanvas(image: image)
+    init(image: CGImage, crop: @escaping CropCanvas.Cropper = { $0.cropping(to: $1) }) {
+        canvas = CropCanvas(image: image, crop: crop)
         super.init(frame: .zero)
         wantsLayer = true; layer?.backgroundColor = NSColor.black.cgColor
         let title = NSTextField(labelWithString: "Image preview · \(image.width) × \(image.height)")
         title.font = .boldSystemFont(ofSize: 16)
         let reset = NSButton(title: "Reset crop", target: self, action: #selector(resetCrop))
-        let again = NSButton(title: "Retake", target: self, action: #selector(captureAgain))
+        again.target = self; again.action = #selector(captureAgain)
+        again.setAccessibilityIdentifier("image-retake")
         let discard = NSButton(title: "Cancel", target: self, action: #selector(discardImage))
         addButton.target = self; addButton.action = #selector(addImage); addButton.bezelStyle = .rounded
         addButton.setAccessibilityIdentifier("image-add")
@@ -107,14 +114,19 @@ import CaptureCore
         ])
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-    func busy(_ value: Bool) { addButton.isEnabled = !value }
+    func busy(_ value: Bool) { addButton.isEnabled = !value; again.isEnabled = !value }
     func showMessage(_ text: String) { notice.stringValue = text }
     @objc private func resetCrop() { canvas.reset() }
     @objc private func captureAgain() { retake?() }
     @objc private func discardImage() { cancel?() }
     @objc func addImage() {
         guard canConfirm else { return }
-        busy(true) // Close the click/key race before starting asynchronous encoding.
-        add?(canvas.croppedImage)
+        do {
+            let image = try canvas.confirmedImage()
+            busy(true)
+            add?(image)
+        } catch {
+            showMessage(error.localizedDescription)
+        }
     }
 }

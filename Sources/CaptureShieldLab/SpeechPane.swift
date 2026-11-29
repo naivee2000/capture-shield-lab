@@ -173,6 +173,9 @@ import CaptureCore
             + (transcriptExpanded ? editorHeight.constant + 32 : 0)
         if preferredHeight != next { preferredHeight = next; heightChanged?() }
     }
+    func showSourceSettings() {
+        if !settingsExpanded { toggleSettings() }
+    }
     @objc func toggleSettings() {
         settingsExpanded.toggle(); transcriptExpanded = false; detailsExpanded = false; refreshLayout()
     }
@@ -205,8 +208,8 @@ import CaptureCore
             item.representedObject = audio; menu.addItem(item)
         }
         source.menu = menu
-        if let item = menu.items.first(where: { ($0.representedObject as? AudioSource)?.bundleID == savedBundle }) { source.select(item) }
-        else { source.select(nil) }
+        let matches = menu.items.filter { ($0.representedObject as? AudioSource)?.bundleID == savedBundle }
+        source.select(matches.count == 1 ? matches[0] : nil)
     }
     @objc private func recordClicked() { recordAction?() }
     @objc private func prepareClicked() { prepareAction?() }

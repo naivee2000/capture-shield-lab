@@ -36,10 +36,21 @@ import CaptureCore
     func prepare(_ image: CGImage) {
         invalidate(); self.image = image
         let view = ImagePreview(image: image); self.view = view
-        view.cancel = { [weak self] in self?.invalidate() }
+        view.cancel = { [weak self] in
+            self?.owner?.cancelScreenshot()
+            self?.invalidate()
+        }
         view.retake = { [weak owner] in owner?.captureScreenshot() }
-        view.add = { [weak self] crop in Task { await self?.confirm(cropped: crop) } }
+        view.add = { [weak self, weak view] crop in
+            Task {
+                guard let self, let view, self.view === view else { return }
+                await self.confirm(cropped: crop)
+            }
+        }
         showPreview()
+    }
+    func setCaptureBusy(_ busy: Bool) {
+        if isPreviewPresented { view?.busy(busy) }
     }
     func showCaptureFailure(_ message: String) {
         if let view, !view.isHidden { view.showMessage(message) }
@@ -69,8 +80,8 @@ import CaptureCore
         if let view, owner?.window?.firstResponder === view { owner?.window?.makeFirstResponder(owner?.webView) }
         view?.removeFromSuperview(); view = nil
     }
-    func confirm(cropped: CGImage? = nil) async {
-        guard phase == .idle || phase == .failed, let image = cropped ?? image, let owner else { return }
+    func confirm(cropped image: CGImage) async {
+        guard phase == .idle || phase == .failed, let owner, view != nil else { return }
         resetRequest(); phase = .preparing; view?.busy(true)
         let current = epoch
         do {

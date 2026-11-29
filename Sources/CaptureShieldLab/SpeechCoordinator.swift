@@ -120,9 +120,9 @@ struct SpeechDeadlines {
     func toggle() {
         if state.phase == .recording { stop(); return }
         guard idle else { owner?.showSpeechPane(true); message(busyReason); return }
-        show()
-        guard idle, !sources.isEmpty else { return }
-        start()
+        owner?.showSpeechPane(true)
+        if sources.isEmpty { refreshSources(recordWhenReady: true) }
+        else { start() }
     }
     private var busyReason: String {
         switch state.phase {
@@ -162,7 +162,7 @@ struct SpeechDeadlines {
             else { self.recover(value, failure: failure, retainPartial: true) }
         }
     }
-    func refreshSources() {
+    func refreshSources(recordWhenReady: Bool = false) {
         guard let value = begin() else { return }
         message("Reading audio applications…"); render()
         deadline(value, after: deadlines.preparation, stage: .source)
@@ -174,7 +174,8 @@ struct SpeechDeadlines {
                 self.sources = sources
                 self.pane?.setSources(sources, savedBundle: self.defaults.string(forKey: "SpeechSourceBundleID"))
                 self.finish(value, text: "", autoInsert: false)
-                self.message("Choose the meeting application. Browser audio includes other tabs. Microphone is off.")
+                if recordWhenReady { self.start() }
+                else { self.message("Choose the meeting application. Browser audio includes other tabs. Microphone is off.") }
             } catch { if self.current(value) { self.recover(value, failure: self.failure(error, stage: .source)) } }
         }
     }
@@ -197,7 +198,11 @@ struct SpeechDeadlines {
         }
     }
     private func start() {
-        guard let source = pane?.selectedAudioSource else { message("Select the meeting application before recording."); return }
+        guard let source = pane?.selectedAudioSource else {
+            pane?.showSourceSettings()
+            message("Select the meeting application, then press Record.")
+            return
+        }
         guard let owner, owner.window?.attachedSheet == nil, NSApp.modalWindow == nil, let value = begin() else { return }
         value.source = source; defaults.set(source.bundleID, forKey: "SpeechSourceBundleID")
         message("Checking audio and local language…"); render()

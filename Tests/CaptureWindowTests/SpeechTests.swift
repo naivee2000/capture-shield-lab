@@ -14,7 +14,12 @@ import CaptureCore
     var stopGate: SpeechTestGate?
     var samples: [Float] = [Float](repeating: 0.2, count: 1600)
     var terminationConfirmed = true
-    func sources() async throws -> [AudioSource] { [.init(bundleID: "test.synthetic", name: "Synthetic Audio", pid: 1)] }
+    var discoveryGate: SpeechTestGate?
+    var availableSources: [AudioSource] = [.init(bundleID: "test.synthetic", name: "Synthetic Audio", pid: 1)]
+    func sources() async throws -> [AudioSource] {
+        await discoveryGate?.wait()
+        return availableSources
+    }
     func start(source: AudioSource) async throws { starts += 1; await startGate?.wait(); try await Task.sleep(for: delay) }
     private var stopping: Task<AudioCaptureStop, Never>?
     func stop() async -> AudioCaptureStop {
@@ -456,5 +461,42 @@ import CaptureCore
                 await backend.cancel() // an already finished analysis must not affect the next one
             }
         }
+    }
+}
+
+extension SpeechRecoveryTests {
+    @Test(arguments: ["manual", "cancel", "missing", "ambiguous"])
+    func stabilityDiscoveryDoesNotRecordWithoutActiveChoice(_ scenario: String) async throws {
+        let owner = try await fixture(); defer { cleanup(owner) }
+        let prefs = FixturePreferences(); defer { prefs.clear() }
+        prefs.defaults.set("test.synthetic", forKey: "SpeechSourceBundleID")
+        let audio = TestAudio(), gate = SpeechTestGate()
+        audio.discoveryGate = gate
+        if scenario == "missing" { audio.availableSources = [] }
+        if scenario == "ambiguous" { audio.availableSources.append(.init(bundleID: "test.synthetic", name: "Another instance", pid: 2)) }
+        let coordinator = SpeechCoordinator(owner: owner, defaults: prefs.defaults, capture: audio, backend: TestSpeech())
+        defer { coordinator.shutdown() }
+        if scenario == "manual" { coordinator.show() } else { coordinator.toggle() }
+        try await wait { gate.entered }
+        if scenario == "cancel" { coordinator.cancel() }
+        gate.release()
+        try await wait { coordinator.phase == .idle }
+        #expect(audio.starts == 0)
+        if scenario == "missing" || scenario == "ambiguous" {
+            #expect(owner.speechPane.settingsExpanded)
+            #expect(owner.speechPane.selectedAudioSource == nil)
+        }
+    }
+    @Test func stabilityColdRecordLoadsTheSavedSourceOnce() async throws {
+        let owner = try await fixture(); defer { cleanup(owner) }
+        let prefs = FixturePreferences(); defer { prefs.clear() }
+        prefs.defaults.set("test.synthetic", forKey: "SpeechSourceBundleID")
+        let audio = TestAudio()
+        let coordinator = SpeechCoordinator(owner: owner, defaults: prefs.defaults, capture: audio, backend: TestSpeech())
+        defer { coordinator.shutdown() }
+        coordinator.toggle(); coordinator.toggle()
+        try await wait { owner.speechPane.selectedAudioSource != nil && coordinator.phase != .preparing }
+        #expect(coordinator.phase == .recording)
+        #expect(audio.starts == 1)
     }
 }

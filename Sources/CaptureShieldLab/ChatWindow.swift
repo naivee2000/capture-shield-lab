@@ -70,8 +70,8 @@ import CaptureCore
     private var focusGeneration = 0
     private let cursorButton = NSButton(title: "Private Cursor", target: nil, action: nil)
     private var observations: [NSKeyValueObservation] = []
-    private lazy var screenshots = ScreenshotService(defaults: defaults)
-    private var screenshotTask: Task<Void, Never>?
+    private let screenshots: any ScreenshotProviding
+    private(set) var screenshotTask: Task<Void, Never>?
     private var screenshotGeneration = 0
     private var compatibilityPanel: CompatibilityPanel?
     private var osUpgradeNotice = false
@@ -99,7 +99,8 @@ import CaptureCore
     var contentTrailingInset: CGFloat { preferences.mode == .legacy ? 22 : 0 }
 
     init(configuration: WKWebViewConfiguration, isMain: Bool, preferences: ChatPreferences = ChatPreferences(),
-         defaults: UserDefaults = .standard, preview: Bool = false) {
+         defaults: UserDefaults = .standard, preview: Bool = false, screenshots: (any ScreenshotProviding)? = nil) {
+        self.screenshots = screenshots ?? ScreenshotService(defaults: defaults)
         self.isMain = isMain; self.preferences = preferences; self.defaults = defaults; self.preview = preview
         let scripts = configuration.userContentController.userScripts
         configuration.userContentController = WKUserContentController()
@@ -493,6 +494,7 @@ import CaptureCore
         catch { setStatus((error as? ImageInputError)?.localizedDescription ?? "Could not read this image. Use a single PNG/JPEG.") }
     }
     @objc private func reviewImage() {
+        guard screenshotTask == nil else { return }
         if images.image != nil { images.showPreview() }
         else { setStatus("Use Screenshot or Paste Image to prepare an image.") }
     }
@@ -500,10 +502,16 @@ import CaptureCore
         guard screenshotTask == nil, window?.attachedSheet == nil else { return }
         let target = displayID ?? ScreenshotService.pointerDisplay()
         let generation = screenshotGeneration
+        images.setCaptureBusy(true)
         setStatus("Capturing one screen…")
         screenshotTask = Task { [weak self] in
             guard let self else { return }
-            defer { if generation == self.screenshotGeneration { self.screenshotTask = nil } }
+            defer {
+                if generation == self.screenshotGeneration {
+                    self.screenshotTask = nil
+                    self.images.setCaptureBusy(false)
+                }
+            }
             do {
                 let image = try await self.screenshots.capture(displayID: target, mode: self.preferences.screenshotMode)
                 guard !Task.isCancelled, generation == self.screenshotGeneration else { return }
@@ -516,7 +524,14 @@ import CaptureCore
             }
         }
     }
-    func cancelScreenshot() { screenshotGeneration += 1; screenshotTask?.cancel(); screenshotTask = nil }
+    func cancelScreenshot() {
+        screenshotGeneration += 1
+        if let screenshotTask {
+            screenshotTask.cancel()
+            self.screenshotTask = nil
+            images.setCaptureBusy(false)
+        }
+    }
     @objc func goHome() {
         if preview { webView.loadHTMLString(defaults.bool(forKey: "PreviewPresentationRail") ? ChatPreview.railHTML : ChatPreview.html, baseURL: nil) }
         else { webView.load(URLRequest(url: URL(string: "https://chatgpt.com/")!)) }

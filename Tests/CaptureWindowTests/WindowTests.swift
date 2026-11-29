@@ -186,3 +186,38 @@ import CaptureCore
         #expect(controller.window?.minSize == NSSize(width: 640, height: 480))
     }
 }
+
+@MainActor struct LoginResetTests {
+    @Test func stabilityWindowCommandsWhileWebsiteStoreIsClearing() throws {
+        _ = NSApplication.shared
+        let prefs = FixturePreferences(); defer { prefs.clear() }
+        prefs.defaults.set("normal", forKey: "ChatSharingMode")
+        let delegate = ChatDelegate(preview: true, defaults: prefs.defaults)
+        let store = WKWebsiteDataStore.nonPersistent()
+        delegate.installMain(using: store)
+        let old = try #require(delegate.main)
+        defer { old.closeTestFixture(); delegate.main?.closeTestFixture(); delegate.main?.speech.shutdown() }
+        var complete: (@MainActor @Sendable () -> Void)?
+        delegate.clearConfirmedLogin { received, done in
+            #expect(received === store)
+            complete = done
+        }
+        let done = try #require(complete)
+        #expect(delegate.main == nil)
+        let item = NSMenuItem(title: "Show / Hide", action: #selector(ChatDelegate.toggleVisibility), keyEquivalent: "")
+        let validator: any NSMenuItemValidation = delegate
+        #expect(!validator.validateMenuItem(item))
+        delegate.toggleVisibility()
+        delegate.toggleVisibility()
+        done()
+        let replacement = try #require(delegate.main)
+        #expect(replacement !== old)
+        #expect(replacement.webView.configuration.websiteDataStore === store)
+        #expect(validator.validateMenuItem(item))
+        done()
+        #expect(delegate.main === replacement)
+        delegate.toggleVisibility()
+        delegate.toggleVisibility()
+        #expect(replacement.window?.isVisible == true)
+    }
+}
