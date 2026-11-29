@@ -1,0 +1,202 @@
+{
+  "source_commit": "896d7c1fade2d38485607ad805380ca43c3faab0",
+  "local": {
+    "system": "26.6.2",
+    "build": "25G83",
+    "architecture": "arm64",
+    "swift": "6.2.4",
+    "sdk": "26.2",
+    "clean_clone": true,
+    "apps": [
+      {
+        "name": "CaptureShieldLab",
+        "sha256": "9226316f08770551a86f49e313eb575638da3a70dab5b5682af08df6279d1821",
+        "version": "0.6.9",
+        "build": "18",
+        "commit": "896d7c1fade2",
+        "minimum": "15.6",
+        "signature": "pass",
+        "registration": "pass"
+      },
+      {
+        "name": "CaptureProbe",
+        "sha256": "41b3012ff885709676f4b9cd76da636292b23e3876c00a159bb7a7242289ee15",
+        "version": "0.6.9",
+        "build": "18",
+        "commit": "896d7c1fade2",
+        "minimum": "15.6",
+        "signature": "pass",
+        "registration": "pass"
+      }
+    ],
+    "native_process_counts": [
+      137,
+      10,
+      1
+    ],
+    "optional_skipped": 2,
+    "script_tests": 20,
+    "first_registration": "Temporary app location was not resolved. Exact-path registration and doctor passed using a dedicated local cache folder.",
+    "initial_failures": [
+      "Cold Record restored the source but stayed idle.",
+      "Cancel left a retake active. Its success reopened the preview and its error showed the window.",
+      "An injected crop failure passed the original image to the upload handler.",
+      "Chat menu validation was missing while the main window was absent. The test stopped before forcing a crash."
+    ],
+    "manual_packaged_offline": [
+      "First toolbar Record, Stop, synthetic transcript in draft",
+      "Retake disables confirmation, Cancel dismisses preview",
+      "Confirmed reset of nonpersistent data, fresh editable chat window"
+    ],
+    "local_xctest": "not-tested: CLT only and user app active"
+  },
+  "real_audio": "not-tested",
+  "live_chatgpt": "not-tested",
+  "meeting_receiver": "not-tested",
+  "application_version": "0.6.9",
+  "application_build": "18",
+  "deployment_minimum": "15.6",
+  "ci": {
+    "status": "pass",
+    "run": 46208328398,
+    "source_commit": "896d7c1fade2d38485607ad805380ca43c3faab0",
+    "hosts": [
+      {
+        "job_id": 141176051489,
+        "system": "15.8.2",
+        "system_build": "24H232",
+        "xcode": "Xcode 26.3",
+        "swift": "swift-driver version: 1.127.15 Apple Swift version 6.2.4 (swiftlang-6.2.4.1.4 clang-1700.6.4.2)",
+        "sdk": "26.2",
+        "architecture": "arm64",
+        "app_sha256": "f4c3bca059661fef9357ab1c1efd0fa07b04b070f01e69c25a52534f3d7d46a4",
+        "native_reported": 148,
+        "script_tests": 20,
+        "packaged_ui": [
+          {
+            "round": 1,
+            "exit_code": 0,
+            "passed": 14,
+            "failed": 0,
+            "skipped": 0,
+            "failures": []
+          },
+          {
+            "round": 2,
+            "exit_code": 0,
+            "passed": 14,
+            "failed": 0,
+            "skipped": 0,
+            "failures": []
+          },
+          {
+            "round": 3,
+            "exit_code": 0,
+            "passed": 14,
+            "failed": 0,
+            "skipped": 0,
+            "failures": []
+          }
+        ],
+        "negative_controls": "passed",
+        "cleanup": [
+          "cleaned (technical summary and ownership manifest retained)",
+          "cleaned (technical summary and ownership manifest retained)"
+        ]
+      },
+      {
+        "job_id": 141176051701,
+        "system": "26.7.2",
+        "system_build": "25G332",
+        "xcode": "Xcode 26.6",
+        "swift": "swift-driver version: 1.148.6 Apple Swift version 6.3.3 (swiftlang-6.3.3.1.3 clang-2100.1.1.101)",
+        "sdk": "26.5",
+        "architecture": "arm64",
+        "app_sha256": "93a3224bae52df3e214971e5ffb900853863d66ed2f2609ddaa34be180c6730f",
+        "native_reported": 148,
+        "script_tests": 20,
+        "packaged_ui": [
+          {
+            "round": 1,
+            "exit_code": 0,
+            "passed": 14,
+            "failed": 0,
+            "skipped": 0,
+            "failures": []
+          },
+          {
+            "round": 2,
+            "exit_code": 0,
+            "passed": 14,
+            "failed": 0,
+            "skipped": 0,
+            "failures": []
+          },
+          {
+            "round": 3,
+            "exit_code": 0,
+            "passed": 14,
+            "failed": 0,
+            "skipped": 0,
+            "failures": []
+          }
+        ],
+        "negative_controls": "passed",
+        "cleanup": [
+          "cleaned (technical summary and ownership manifest retained)",
+          "cleaned (technical summary and ownership manifest retained)"
+        ]
+      },
+      {
+        "job_id": 141176051685,
+        "system": "27.0.1",
+        "system_build": "26A434",
+        "xcode": "Xcode 27.2",
+        "swift": "swift-driver version: 1.168.6 Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)",
+        "sdk": "27.2",
+        "architecture": "arm64",
+        "app_sha256": "5276c2db2bf7db52989bfc2ee5f244b8f35f1fcc1a4eff8d2e19521017170a98",
+        "native_reported": 148,
+        "script_tests": 20,
+        "packaged_ui": [
+          {
+            "round": 1,
+            "exit_code": 0,
+            "passed": 14,
+            "failed": 0,
+            "skipped": 0,
+            "failures": []
+          },
+          {
+            "round": 2,
+            "exit_code": 0,
+            "passed": 14,
+            "failed": 0,
+            "skipped": 0,
+            "failures": []
+          },
+          {
+            "round": 3,
+            "exit_code": 0,
+            "passed": 14,
+            "failed": 0,
+            "skipped": 0,
+            "failures": []
+          }
+        ],
+        "negative_controls": "passed",
+        "cleanup": [
+          "cleaned (technical summary and ownership manifest retained)",
+          "cleaned (technical summary and ownership manifest retained)"
+        ]
+      }
+    ]
+  },
+  "cleanup": {
+    "status": "pass",
+    "allocated_kib_removed": 1143684,
+    "dedicated_build_directories_removed": true,
+    "dedicated_bundles_and_registrations_absent": true,
+    "qa042_preserved": true
+  }
+}

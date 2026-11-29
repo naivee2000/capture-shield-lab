@@ -29,12 +29,12 @@ On APFS, generated apps, Swift build files and DerivedData go under the run's ig
 
 The default run performs **three sequential rounds**, each bounded to twenty minutes, without parallel UI execution or failure retries. Fourteen test cases cover:
 
-- Packaged process launch, editable WebKit input, quit and restart.
+- Packaged process launch, editable WebKit input, quit and restart, and confirmed local login reset using the nonpersistent preview store.
 - Normal/Legacy sharing attributes, whole-window/content alpha, background alpha, Dock activation policy, 70/90/140% zoom, popup inheritance, dialogs and draft preservation.
 - Native title-bar dragging, resize to 640×480, multiline editing, selection/undo, scroll and frame restoration; the other cases start at 980×700.
-- Real image preview/crop/reset/cancel, three consecutive synthetic file handoffs, visible image dimensions/counts, deletion/re-addition, unchanged draft and no automatic send.
+- Real image preview/crop/reset/cancel, cancelling a delayed synthetic retake with Add disabled, three consecutive synthetic file handoffs, visible image dimensions/counts, deletion/re-addition, unchanged draft and no automatic send.
 - Compact-window movement, synthetic composition blocking, global hide/show with Finder foreground, minimize/restore.
-- Synthetic transcription idle/recording/cancel/processing/completed states, append exactly once, existing draft and attachment preservation.
+- First Record after launch via the shortcut or toolbar using the saved synthetic source, idle/recording/cancel/processing/completed states, append exactly once, existing draft and attachment preservation.
 - Synthetic recognition error, retained editable transcript, folding/reopening and explicit add.
 - Three consecutive successful recordings with preserved draft/image and exactly one append per segment.
 - A retained/edited error result, cancellation of a new segment, another recording and manual merged append.
