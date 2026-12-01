@@ -1,5 +1,11 @@
 # Observed compatibility
 
+## Version 0.6.10 language preparation
+
+The clean candidate `0e8ff1d64feb` passed 14 packaged UI scenarios in each of three rounds on Apple Silicon macOS 15.8.2 (24H232), 26.7.2 (25G332) and 27.0.1 (26A434). All three hosts passed their native, script and negative-control checks. CI used the offline speech fixture. [Recorded environments and results](validation-language-0610.json) · [CI run](https://github.com/naivee2000/capture-shield-lab/actions/runs/46731720524)
+
+The signed app on Apple Silicon macOS 26.6.2 (25G83) prepared English and Mandarin using real Apple assets in an offline chat. Repeated preparation and switching between two synthetic audio sources preserved readiness, an existing draft and an image, with zero sends. An instrumented signed build also exercised cancellation and a successful retry in the same process. The models were available locally. Slow installation, missing installation requests and cancellation during a pending download were exercised with injected asset responses. The affected computer's persistent failure still needs an independent reproduction. [Investigation and affected-device steps](language-preparation-investigation.md#build-19-follow-up)
+
 ## Version 0.6.9 stability fixes
 
 Apple Silicon hosts running **15.8.2 (24H232), 26.7.2 (25G332) and 27.0.1 (26A434)** each passed 14 packaged UI scenarios in three consecutive rounds at commit `896d7c1fade2`. Coverage includes cold Record, pending retake cancellation, and rebuilding the main window after confirming a reset of temporary website data. Each host passed native and script suites, signed packaging and deliberate negative controls. See the [CI run](https://github.com/naivee2000/capture-shield-lab/actions/runs/46208328398) and [release evidence](validation-stability-069.json).

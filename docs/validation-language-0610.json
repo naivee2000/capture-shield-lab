@@ -1,0 +1,197 @@
+{
+  "source_commit": "0e8ff1d64feb1f18bb3b8de98c151e4b12d12974",
+  "application_version": "0.6.10",
+  "application_build": 19,
+  "deployment_minimum": "15.6",
+  "local": {
+    "system": "26.6.2",
+    "build": "25G83",
+    "architecture": "arm64",
+    "swift": "6.2.4",
+    "sdk": "26.2",
+    "clean_clone": true,
+    "apps": [
+      {
+        "name": "CaptureShieldLab",
+        "sha256": "20f593630d2193c7bda07df7601ed12b57c9969dadf6376960a9fd4c79206b97",
+        "version": "0.6.10",
+        "build": "19",
+        "commit": "0e8ff1d64feb",
+        "minimum": "15.6",
+        "signature": "pass",
+        "registration": "pass"
+      },
+      {
+        "name": "CaptureProbe",
+        "sha256": "457548d98c7966f3012c0eadbfae50c855a3050fb8abcac3f0a9d3197b3c13ba",
+        "version": "0.6.10",
+        "build": "19",
+        "commit": "0e8ff1d64feb",
+        "minimum": "15.6",
+        "signature": "pass",
+        "registration": "pass"
+      }
+    ],
+    "native_process_counts": [
+      145,
+      10,
+      1
+    ],
+    "optional_skipped": 2,
+    "script_tests": 20,
+    "local_xctest": "not-tested (Command Line Tools only, existing user app active)",
+    "signed_control_checks": [
+      "Old build in the same process lost verified English and Mandarin readiness on each source change.",
+      "Old and fresh modules agreed in both query orders. Each first app reservation changed supported to installed on the baseline QA identity.",
+      "Clean build with real Apple assets and synthetic audio sources: English/Mandarin Prepare and repeat, A-B-A switch, draft and image retained, zero sends.",
+      "Instrumented signed build with matching identity: cancel followed by successful manual retry, no capture started."
+    ],
+    "first_automation_failure": "External menu lookup initially ran before AppKit finished opening or closing the source menu. Waiting for the menu and reading back its selection passed using the unchanged packaged app.",
+    "native_passed": 154
+  },
+  "not_tested": [
+    "A naturally stalled Apple installation in the affected running process",
+    "Independent effect of an external installation versus an application restart",
+    "Cold system download and cancellation of an actual network download",
+    "Live capture, real chat, or a meeting receiver"
+  ],
+  "ci": {
+    "status": "pass",
+    "run": 46731720524,
+    "source_commit": "0e8ff1d64feb1f18bb3b8de98c151e4b12d12974",
+    "hosts": [
+      {
+        "job_id": 142944601632,
+        "system": "15.8.2",
+        "system_build": "24H232",
+        "architecture": "arm64",
+        "xcode": "Xcode 26.3",
+        "swift": "swift-driver version: 1.127.15 Apple Swift version 6.2.4 (swiftlang-6.2.4.1.4 clang-1700.6.4.2)",
+        "sdk": "26.2",
+        "app_sha256": "d4cbd5f9f2083c73bc3f24568652a92747d66df3078e54fd0f85e1a8e2a1b3e5",
+        "native_process_counts": [
+          145,
+          10,
+          1
+        ],
+        "script_tests": 20,
+        "packaged_ui": [
+          {
+            "round": 1,
+            "exit_code": 0,
+            "passed": 14,
+            "failed": 0,
+            "skipped": 0,
+            "failures": []
+          },
+          {
+            "round": 2,
+            "exit_code": 0,
+            "passed": 14,
+            "failed": 0,
+            "skipped": 0,
+            "failures": []
+          },
+          {
+            "round": 3,
+            "exit_code": 0,
+            "passed": 14,
+            "failed": 0,
+            "skipped": 0,
+            "failures": []
+          }
+        ],
+        "negative_controls": "pass",
+        "cleanup": "pass"
+      },
+      {
+        "job_id": 142944601925,
+        "system": "26.7.2",
+        "system_build": "25G332",
+        "architecture": "arm64",
+        "xcode": "Xcode 26.6",
+        "swift": "swift-driver version: 1.148.6 Apple Swift version 6.3.3 (swiftlang-6.3.3.1.3 clang-2100.1.1.101)",
+        "sdk": "26.5",
+        "app_sha256": "01e45ab255517d36bdf28a27a58d1eaa2a46c89b867a6f7686f5ac4bedb7b408",
+        "native_process_counts": [
+          145,
+          10,
+          1
+        ],
+        "script_tests": 20,
+        "packaged_ui": [
+          {
+            "round": 1,
+            "exit_code": 0,
+            "passed": 14,
+            "failed": 0,
+            "skipped": 0,
+            "failures": []
+          },
+          {
+            "round": 2,
+            "exit_code": 0,
+            "passed": 14,
+            "failed": 0,
+            "skipped": 0,
+            "failures": []
+          },
+          {
+            "round": 3,
+            "exit_code": 0,
+            "passed": 14,
+            "failed": 0,
+            "skipped": 0,
+            "failures": []
+          }
+        ],
+        "negative_controls": "pass",
+        "cleanup": "pass"
+      },
+      {
+        "job_id": 142944601151,
+        "system": "27.0.1",
+        "system_build": "26A434",
+        "architecture": "arm64",
+        "xcode": "Xcode 27.2",
+        "swift": "swift-driver version: 1.168.6 Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)",
+        "sdk": "27.2",
+        "app_sha256": "a7e0091e5dfb127638c880e8c4b1e56cef83f3282ad50e72092d0aa55990bf19",
+        "native_process_counts": [
+          145,
+          10,
+          1
+        ],
+        "script_tests": 20,
+        "packaged_ui": [
+          {
+            "round": 1,
+            "exit_code": 0,
+            "passed": 14,
+            "failed": 0,
+            "skipped": 0,
+            "failures": []
+          },
+          {
+            "round": 2,
+            "exit_code": 0,
+            "passed": 14,
+            "failed": 0,
+            "skipped": 0,
+            "failures": []
+          },
+          {
+            "round": 3,
+            "exit_code": 0,
+            "passed": 14,
+            "failed": 0,
+            "skipped": 0,
+            "failures": []
+          }
+        ],
+        "negative_controls": "pass",
+        "cleanup": "pass"
+      }
+    ]
+  }
+}
