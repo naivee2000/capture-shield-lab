@@ -48,7 +48,17 @@ struct SpeechDeadlines {
     private var deliveryTask: Task<Void, Never>?
     private var deliveryDeadline: Task<Void, Never>?
     private var stopped = false
-    private var capability = "not checked"
+    private var readiness: [TranscriptionLanguage: String] = [:]
+    private var inspection: Task<Void, Never>?
+    private var lastSelection: TranscriptionLanguage?
+    private var capability: String {
+        get { readiness[language] ?? "not checked" }
+        set {
+            readiness[language] = newValue
+            pane?.languageState.stringValue = newValue
+            pane?.languageState.toolTip = language.title + " · " + newValue
+        }
+    }
     private(set) var lastFailure: SpeechFailure?
     private var pane: SpeechPane? { owner?.speechPane }
     private var language: TranscriptionLanguage {
@@ -61,7 +71,7 @@ struct SpeechDeadlines {
         idle && (buffer.hasText || !buffer.uncertain.isEmpty) ? .ready : state.phase
     }
     var diagnostic: String {
-        "Speech: \(backend.name)\nSpeech language: \(language.rawValue); capability: \(capability)\nSpeech phase: \(state.phase.rawValue); available: \(canRecord); capture: \(session?.captureStatus ?? "ended")\nPending text: \(buffer.hasText); uncertain delivery: \(!buffer.uncertain.isEmpty)\nLast speech error: \(lastFailure?.diagnostic ?? "none")"
+        "Speech: \(backend.name)\nSpeech language: \(language.rawValue); capability: \(capability)\nSpeech phase: \(state.phase.rawValue); available: \(canRecord); capture: \(session?.captureStatus ?? "ended")\nPending text: \(buffer.hasText); uncertain delivery: \(!buffer.uncertain.isEmpty)\nLast speech error: \(lastFailure?.diagnostic ?? "none")\n\(backend.assetDiagnostic)"
     }
     init(owner: ChatWindow, defaults: UserDefaults, capture: (any AudioCaptureProviding)? = nil,
          backend: (any SpeechTranscriptionBackend)? = nil, limit: Duration = .seconds(SpeechAudioPolicy.maximumSeconds),
@@ -86,7 +96,9 @@ struct SpeechDeadlines {
             else { self.discardSelected() }
         }
         pane?.reviewSelectionAction = { [weak self] id in self?.selectedReview = id; self?.render() }
-        pane?.selectionAction = { [weak self] in self?.selectionChanged() }
+        lastSelection = saved
+        pane?.sourceAction = { [weak self] in self?.sourceChanged() }
+        pane?.languageAction = { [weak self] in self?.languageChanged() }
         pane?.editAction = { [weak self] text in
             guard let self, self.selectedReview == nil, self.delivery == nil, self.pane?.result.isEditable == true else { return }
             self.buffer.edit(text); self.render()
@@ -132,12 +144,23 @@ struct SpeechDeadlines {
         default: "Preparing the current operation. Wait or Cancel; another recording is not queued."
         }
     }
-    private func selectionChanged() {
+    private func sourceChanged() {
         guard idle else { return }
-        capability = "not checked"
-        defaults.set(language.rawValue, forKey: "SpeechLanguage")
         if let source = pane?.selectedAudioSource { defaults.set(source.bundleID, forKey: "SpeechSourceBundleID") }
         render()
+    }
+    private func languageChanged() {
+        guard idle, language != lastSelection else { return }
+        let selected = language
+        lastSelection = selected
+        defaults.set(selected.rawValue, forKey: "SpeechLanguage")
+        inspection?.cancel()
+        capability = "checking…"
+        inspection = Task { [weak self, backend] in
+            let status = await backend.inspect(selected)
+            guard !Task.isCancelled, let self, !self.stopped, self.language == selected else { return }
+            self.capability = status
+        }
     }
     private func begin() -> Session? {
         guard idle, let generation = state.begin() else { return nil }
@@ -181,7 +204,9 @@ struct SpeechDeadlines {
     }
     func prepareLanguage() {
         guard let value = begin() else { return }
-        message("Preparing on-device language… No audio is being recorded."); render()
+        inspection?.cancel()
+        capability = "checking…"
+        render(); message("Checking language assets…")
         // Explicit asset downloads report progress and are cancellable, without
         // the normal startup deadline. Cancellation still waits for settlement.
         value.operation = Task { [weak self] in
@@ -189,12 +214,12 @@ struct SpeechDeadlines {
             do {
                 try await self.backend.prepare(value.language, download: true) { [weak self] progress in
                     guard let self, self.current(value) else { return }
-                    self.message("Preparing language: \(Int(progress * 100))%. No audio is being recorded.")
+                    self.message(progress.text)
                 }
                 try Task.checkCancellation(); guard self.current(value) else { return }
                 self.capability = "ready"; self.finish(value, text: "", autoInsert: false)
                 self.message("On-device language is ready. Click Record when ready.")
-            } catch { if self.current(value) { self.capability = "unavailable"; self.recover(value, failure: self.failure(error, stage: .model)) } }
+            } catch { if self.current(value) { self.capability = (error as? SpeechFailure)?.languageReadiness ?? "unavailable"; self.recover(value, failure: self.failure(error, stage: .model)) } }
         }
     }
     private func start() {
@@ -213,7 +238,13 @@ struct SpeechDeadlines {
                 value.context = await AttachmentPageBridge.context(in: owner.webView, preview: owner.preview)
                 try Task.checkCancellation()
                 guard value.context != nil else { throw SpeechFailure(stage: .insertion, code: 1, message: "Open a ChatGPT chat before recording. Nothing was recorded.") }
-                try await self.backend.prepare(value.language, download: false) { _ in }
+                self.inspection?.cancel()
+                self.capability = "checking…"
+                do { try await self.backend.prepare(value.language, download: false) { _ in } }
+                catch {
+                    if self.current(value) { self.capability = (error as? SpeechFailure)?.languageReadiness ?? "unavailable" }
+                    throw error
+                }
                 try Task.checkCancellation(); guard self.current(value) else { return }
                 self.capability = "ready"
                 value.captureStatus = "starting"
@@ -289,6 +320,7 @@ struct SpeechDeadlines {
     private func recover(_ value: Session, failure: SpeechFailure? = nil, retainPartial: Bool = false) {
         guard session === value else { return }
         if !value.retiring {
+            if capability == "checking…" && inspection?.isCancelled != false { capability = "not checked" }
             value.retiring = true; value.retainPartial = retainPartial; value.failure = failure
             value.operation?.cancel(); value.timer?.cancel(); value.deadline?.cancel()
         }
@@ -365,7 +397,7 @@ struct SpeechDeadlines {
     }
     func shutdown() {
         guard !stopped else { return }
-        stopped = true
+        stopped = true; inspection?.cancel()
         for (center, observer) in observers { center.removeObserver(observer) }; observers.removeAll()
         deliveryDeadline?.cancel(); deliveryTask?.cancel(); delivery = nil
         if let session { recover(session) }

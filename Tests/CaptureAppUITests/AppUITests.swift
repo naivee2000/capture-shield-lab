@@ -498,6 +498,16 @@ import XCTest
         editor.click(); editor.typeText("Retained draft")
         click("toolbar-transcript")
         wait("Fixture source ready") { self.app.buttons["speech-record"].isEnabled }
+        click("speech-settings")
+        click("speech-prepare")
+        wait("Preparing the synthetic language finishes without capturing") {
+            self.mainWindow()["speechPhase"] as? String == "idle" && self.app.buttons["speech-settings"].isEnabled
+        }
+        click("speech-settings")
+        let readiness = app.staticTexts["speech-language-readiness"].firstMatch
+        wait("Audio settings display verified language readiness") {
+            readiness.isHittable && (readiness.value as? String == "ready" || readiness.label == "ready")
+        }
         click("speech-record")
         wait("Recording") { self.mainWindow()["speechPhase"] as? String == "recording" && self.mainWindow()["speechRecordTitle"] as? String == "Stop" && self.app.buttons["speech-record"].isHittable }
         click("speech-record")

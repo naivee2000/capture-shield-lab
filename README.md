@@ -3,7 +3,9 @@
 A native ChatGPT web window and a separate macOS capture-protection lab. Can the window remain visible locally while disappearing from a full-display capture?
 
 **Experimental. No universal invisibility claim.**
-**Version 0.6.9 / build 18** fixes the first Record after launch, cancelling a screenshot retake, crop failure handling and window commands during local login reset. Open **Compatibility…** to check the running app version, build and source commit after updating.
+**Version 0.6.10 / build 19** keeps language readiness when changing audio sources. Selecting another language checks its on-device status. Prepare language shows installation and verification progress. Record checks readiness again before audio starts. If preparation fails, open Compatibility for the selected locale, reservation, module status, installation step and error code. Retry in the same window.
+
+Version 0.6.9 fixed the first Record after launch, cancelling a screenshot retake, crop failure handling and window commands during local login reset. Open **Compatibility…** to check the running app version, build and source commit after updating.
 
 - Press **Record** or **Cmd-Shift-R** once to start with a uniquely matched saved audio application. If you need to choose a source, select it in Audio settings and press Record. Opening the panel or refreshing its sources only updates the list.
 - In an image preview, **Cancel** or **Esc** also cancels a pending retake. A failed retake keeps the previous preview. If a selected crop cannot be produced, adjust it and try again. Use **Reset crop** to explicitly choose the full image. Return and keypad Enter add the confirmed pixels to the draft.

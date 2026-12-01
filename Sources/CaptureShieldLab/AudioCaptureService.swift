@@ -8,6 +8,7 @@ struct SpeechFailure: LocalizedError, Sendable {
     let stage: Stage
     let code: Int
     let message: String
+    var languageReadiness: String? = nil
     var errorDescription: String? { message }
     var diagnostic: String { "\(stage.rawValue), code \(code)" }
 }

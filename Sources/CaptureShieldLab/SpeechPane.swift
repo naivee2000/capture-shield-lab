@@ -38,7 +38,9 @@ import CaptureCore
     var refreshAction: (() -> Void)?
     var addAction: (() -> Void)?
     var discardAction: (() -> Void)?
-    var selectionAction: (() -> Void)?
+    var sourceAction: (() -> Void)?
+    var languageAction: (() -> Void)?
+    let languageState = NSTextField(labelWithString: "Not checked")
     var closeAction: (() -> Void)?
     var editAction: ((String) -> Void)?
     var heightChanged: (() -> Void)?
@@ -49,7 +51,13 @@ import CaptureCore
         source.setAccessibilityLabel("Audio source application"); language.setAccessibilityLabel("Transcription language")
         source.widthAnchor.constraint(lessThanOrEqualToConstant: 190).isActive = true
         source.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        for picker in [source, language] { picker.target = self; picker.action = #selector(selectionChanged) }
+        source.target = self; source.action = #selector(sourceSelected)
+        language.target = self; language.action = #selector(languageSelected)
+        languageState.font = .systemFont(ofSize: 11)
+        languageState.lineBreakMode = .byTruncatingTail
+        languageState.setAccessibilityIdentifier("speech-language-readiness")
+        languageState.setAccessibilityLabel("On-device language readiness")
+        prepare.setAccessibilityIdentifier("speech-prepare")
         refresh.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: "Refresh sources")
         refresh.setAccessibilityLabel("Refresh sources"); refresh.toolTip = "Refresh audio applications"
         let bindings: [(NSButton, Selector)] = [(record, #selector(recordClicked)), (prepare, #selector(prepareClicked)),
@@ -74,7 +82,7 @@ import CaptureCore
         clock.setAccessibilityLabel("Recording elapsed time")
         let row = NSStackView(views: [record, summary, clock, review, discard, settings, details, close]); row.spacing = 6
         row.heightAnchor.constraint(equalToConstant: 28).isActive = true
-        settingsRow = NSStackView(views: [source, language, refresh, prepare]); settingsRow.spacing = 8
+        settingsRow = NSStackView(views: [source, language, refresh, prepare, languageState]); settingsRow.spacing = 8
         status.font = .systemFont(ofSize: 12); status.maximumNumberOfLines = 3
         status.setAccessibilityLabel("Transcription details")
         result.isEditable = false; result.isSelectable = true; result.font = .systemFont(ofSize: 13)
@@ -136,7 +144,7 @@ import CaptureCore
         details.image = NSImage(systemSymbolName: error ? "exclamationmark.circle" : "info.circle", accessibilityDescription: "Transcription details")
         if phase == .idle { summary.stringValue = busy ? "Preparing…" : (error ? "Needs attention" : "Ready · \(sourceName)") }
         if error && phase == .ready { summary.stringValue = "Review required" }
-        if phase == .preparing { summary.stringValue = String(text.split(separator: ".").first ?? Substring(text)) }
+        if phase == .preparing { summary.stringValue = text }
         refreshLayout()
     }
     func setElapsed(_ seconds: Int) {
@@ -216,6 +224,7 @@ import CaptureCore
     @objc private func refreshClicked() { refreshAction?() }
     @objc private func addClicked() { addAction?() }
     @objc private func discardClicked() { discardAction?() }
-    @objc private func selectionChanged() { selectionAction?() }
+    @objc private func sourceSelected() { sourceAction?() }
+    @objc private func languageSelected() { languageAction?() }
     @objc private func closePanel() { closeAction?() }
 }

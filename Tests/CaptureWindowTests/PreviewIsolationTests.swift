@@ -44,9 +44,9 @@ import Testing
         try await capture.start(source: sources[0])
         let samples = await capture.stop()
         let backend = PreviewSpeechBackend(failure: false)
-        var progress = 0.0
+        var progress: LanguageProgress?
         try await backend.prepare(.english, download: true) { progress = $0 }
-        #expect(progress == 1 && backend.name.contains("no speech recognition"))
+        #expect(progress == .ready && backend.name.contains("no speech recognition"))
         #expect(samples.terminationConfirmed)
         let text = try await backend.transcribe(samples.samples, language: .english) { _ in }
         #expect(text == "Synthetic transcript 中文")

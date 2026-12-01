@@ -80,8 +80,12 @@ import CaptureCore
     let speechPane = SpeechPane()
     lazy var speech: SpeechCoordinator = {
         if preview {
-            return SpeechCoordinator(owner: self, defaults: defaults, capture: PreviewAudioCapture(),
-                                     backend: PreviewSpeechBackend(failure: defaults.bool(forKey: "PreviewSpeechFailure")))
+            let checkAppleAssets = Bundle.main.bundleIdentifier?.hasPrefix("dev.naivee2000.captureshield.uitest.") == true &&
+                ProcessInfo.processInfo.environment["CAPTURESHIELD_UI_LANGUAGE_ASSETS"] == "1"
+            let backend = PreviewSpeechBackend(failure: defaults.bool(forKey: "PreviewSpeechFailure"),
+                                               assets: checkAppleAssets ? SpeechBackends.make() : nil)
+            return SpeechCoordinator(owner: self, defaults: defaults,
+                                     capture: PreviewAudioCapture(twoSources: checkAppleAssets), backend: backend)
         }
         return SpeechCoordinator(owner: self, defaults: defaults)
     }()

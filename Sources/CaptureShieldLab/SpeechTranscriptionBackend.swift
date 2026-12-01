@@ -4,9 +4,15 @@ import CaptureCore
 
 @MainActor protocol SpeechTranscriptionBackend: AnyObject {
     var name: String { get }
-    func prepare(_ language: TranscriptionLanguage, download: Bool, progress: @escaping @MainActor (Double) -> Void) async throws
+    var assetDiagnostic: String { get }
+    func inspect(_ language: TranscriptionLanguage) async -> String
+    func prepare(_ language: TranscriptionLanguage, download: Bool, progress: @escaping @MainActor (LanguageProgress) -> Void) async throws
     func transcribe(_ samples: [Float], language: TranscriptionLanguage, partial: @escaping @MainActor (String) -> Void) async throws -> String
     func cancel() async
+}
+
+extension SpeechTranscriptionBackend {
+    var assetDiagnostic: String { "" }
 }
 
 @MainActor enum SpeechBackends {
@@ -41,29 +47,13 @@ import CaptureCore
         }
     }
     private var analysis: Analysis?
-    private var prepared: SpeechTranscriber?
-    private var preparedLanguage: TranscriptionLanguage?
-    func prepare(_ language: TranscriptionLanguage, download: Bool, progress: @escaping @MainActor (Double) -> Void) async throws {
-        guard SpeechTranscriber.isAvailable,
-              let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: language.rawValue)) else {
-            throw SpeechFailure(stage: .model, code: 1, message: "This device does not support the selected on-device language. No audio was recorded.")
-        }
-        let transcriber: SpeechTranscriber
-        if preparedLanguage == language, let prepared { transcriber = prepared }
-        else { transcriber = SpeechTranscriber(locale: locale, preset: .transcription); prepared = transcriber; preparedLanguage = language }
-        try await AssetInventory.reserve(locale: locale)
-        if await AssetInventory.status(forModules: [transcriber]) != .installed {
-            guard download else { throw SpeechFailure(stage: .model, code: 2, message: "Language model is not installed. Click Prepare language to download it before recording.") }
-            if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
-                let monitor = Task { while !Task.isCancelled { progress(request.progress.fractionCompleted); try? await Task.sleep(for: .milliseconds(200)) } }
-                defer { monitor.cancel() }
-                try await request.downloadAndInstall()
-            }
-            guard await AssetInventory.status(forModules: [transcriber]) == .installed else {
-                throw SpeechFailure(stage: .model, code: 5, message: "Apple's language assets are not ready after preparation. No audio was recorded. Try Prepare language again later.")
-            }
-        }
-        try Task.checkCancellation(); progress(1)
+    private let preparation = LanguagePreparation(assets: AppleLanguageAssets())
+    var assetDiagnostic: String { preparation.diagnostic }
+    func inspect(_ language: TranscriptionLanguage) async -> String {
+        await preparation.inspect(language).readiness
+    }
+    func prepare(_ language: TranscriptionLanguage, download: Bool, progress: @escaping @MainActor (LanguageProgress) -> Void) async throws {
+        try await preparation.run(language, download: download, update: progress)
     }
     func transcribe(_ samples: [Float], language: TranscriptionLanguage, partial: @escaping @MainActor (String) -> Void) async throws -> String {
         guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: language.rawValue)) else { throw CancellationError() }
@@ -125,7 +115,16 @@ import CaptureCore
 @MainActor final class CompatibleSpeechBackend: SpeechTranscriptionBackend {
     let name = "SFSpeechRecognizer (on device, segmented)"
     private var current: LegacySpeechRequest?
-    func prepare(_ language: TranscriptionLanguage, download: Bool, progress: @escaping @MainActor (Double) -> Void) async throws {
+    func inspect(_ language: TranscriptionLanguage) async -> String {
+        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: language.rawValue)),
+              recognizer.supportsOnDeviceRecognition else { return "unsupported" }
+        switch SFSpeechRecognizer.authorizationStatus() {
+        case .notDetermined: return "authorization needed"
+        case .authorized: return recognizer.isAvailable ? "ready" : "unavailable"
+        default: return "permission unavailable"
+        }
+    }
+    func prepare(_ language: TranscriptionLanguage, download: Bool, progress: @escaping @MainActor (LanguageProgress) -> Void) async throws {
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: language.rawValue)), recognizer.supportsOnDeviceRecognition else {
             throw SpeechFailure(stage: .model, code: 1, message: "On-device recognition for this language is unavailable. Install its Dictation language in macOS settings or use macOS 26+. Cloud recognition is disabled.")
         }
@@ -136,7 +135,7 @@ import CaptureCore
         }
         guard authorization == .authorized else { throw SpeechFailure(stage: .permission, code: 3, message: "Allow Speech Recognition for CaptureShieldLab in System Settings. No audio was recorded.") }
         guard recognizer.isAvailable else { throw SpeechFailure(stage: .model, code: 3, message: "The on-device speech service is currently unavailable.") }
-        progress(1)
+        progress(.ready)
     }
     func transcribe(_ samples: [Float], language: TranscriptionLanguage, partial: @escaping @MainActor (String) -> Void) async throws -> String {
         let chunks = SpeechAudioPolicy.chunks(sampleCount: samples.count)

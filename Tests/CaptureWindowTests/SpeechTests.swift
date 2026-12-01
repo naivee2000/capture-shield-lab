@@ -46,8 +46,15 @@ import CaptureCore
     var cancellations = 0
     var text = "Synthetic question"
     var retainedPartial: (@MainActor (String) -> Void)?
-    func prepare(_ language: TranscriptionLanguage, download: Bool, progress: @escaping @MainActor (Double) -> Void) async throws {
-        if modelMissing { throw SpeechFailure(stage: .model, code: 2, message: "Synthetic missing model") }; progress(1)
+    var inspectResult: [TranscriptionLanguage: String] = [:]
+    var inspectGate: SpeechTestGate?
+    func inspect(_ language: TranscriptionLanguage) async -> String {
+        let result = inspectResult[language] ?? "ready"
+        await inspectGate?.wait()
+        return result
+    }
+    func prepare(_ language: TranscriptionLanguage, download: Bool, progress: @escaping @MainActor (LanguageProgress) -> Void) async throws {
+        if modelMissing { throw SpeechFailure(stage: .model, code: 2, message: "Synthetic missing model") }; progress(.ready)
     }
     func transcribe(_ samples: [Float], language: TranscriptionLanguage, partial: @escaping @MainActor (String) -> Void) async throws -> String {
         retainedPartial = partial; partial(text); await recognitionGate?.wait()
@@ -498,5 +505,112 @@ extension SpeechRecoveryTests {
         try await wait { owner.speechPane.selectedAudioSource != nil && coordinator.phase != .preparing }
         #expect(coordinator.phase == .recording)
         #expect(audio.starts == 1)
+    }
+}
+
+extension SpeechRecoveryTests {
+    @Test func languageReadinessSurvivesSourceOnlyChanges() async throws {
+        let owner = try await fixture(); defer { cleanup(owner) }
+        let prefs = FixturePreferences(); defer { prefs.clear() }
+        let audio = TestAudio(), backend = TestSpeech()
+        audio.availableSources.append(.init(bundleID: "other.fixture", name: "Fixture B", pid: 2))
+        let c = SpeechCoordinator(owner: owner, defaults: prefs.defaults, capture: audio, backend: backend)
+        defer { c.shutdown() }
+        c.refreshSources(); try await wait { c.phase == .idle }
+        c.prepareLanguage(); try await wait { c.diagnostic.contains("capability: ready") }
+        let source = owner.speechPane.source
+        for index in [1, 0] {
+            source.selectItem(at: index)
+            _ = source.sendAction(source.action, to: source.target)
+            #expect(c.diagnostic.contains("capability: ready"))
+        }
+        #expect(audio.starts == 0)
+        #expect(try await text(owner) == "Existing draft")
+        #expect(try await owner.webView.evaluateJavaScript("window.sent") as? Int == 0)
+    }
+}
+
+extension SpeechRecoveryTests {
+    @Test func latestLanguageInspectionWinsAndRecordChecksAgain() async throws {
+        let owner = try await fixture(); defer { cleanup(owner) }
+        let prefs = FixturePreferences(); defer { prefs.clear() }
+        let audio = TestAudio(), backend = TestSpeech(), gate = SpeechTestGate()
+        let c = SpeechCoordinator(owner: owner, defaults: prefs.defaults, capture: audio, backend: backend)
+        defer { c.shutdown() }
+        try await selectSource(c, owner)
+        backend.inspectResult = [.english: "ready", .chinese: "downloading"]
+        backend.inspectGate = gate
+        let picker = owner.speechPane.language
+        picker.selectItem(at: 1); _ = picker.sendAction(picker.action, to: picker.target)
+        try await wait { gate.entered }
+        #expect(owner.speechPane.languageState.stringValue == "checking…")
+        backend.inspectGate = nil
+        picker.selectItem(at: 0); _ = picker.sendAction(picker.action, to: picker.target)
+        try await wait { owner.speechPane.languageState.stringValue == "ready" }
+        gate.release()
+        backend.modelMissing = true
+        c.toggle()
+        try await wait { c.lastFailure != nil && c.canRecord }
+        #expect(audio.starts == 0)
+        #expect(!c.diagnostic.contains("capability: ready"))
+        #expect(try await text(owner) == "Existing draft")
+    }
+}
+
+@MainActor private final class PreparationFixtureBackend: SpeechTranscriptionBackend {
+    let name = "Synthetic asset inventory"
+    let assets = FixtureAssets()
+    lazy var preparation = LanguagePreparation(assets: assets, sleep: { _ in })
+    var assetDiagnostic: String { preparation.diagnostic }
+    func inspect(_ language: TranscriptionLanguage) async -> String { await preparation.inspect(language).readiness }
+    func prepare(_ language: TranscriptionLanguage, download: Bool, progress: @escaping @MainActor (LanguageProgress) -> Void) async throws {
+        try await preparation.run(language, download: download, update: progress)
+    }
+    func transcribe(_ samples: [Float], language: TranscriptionLanguage, partial: @escaping @MainActor (String) -> Void) async throws -> String {
+        Issue.record("Language preparation attempted transcription"); return ""
+    }
+    func cancel() async {}
+}
+
+extension SpeechRecoveryTests {
+    @Test(arguments: ["delayed", "no request", "failure", "cancel"])
+    func prepareRetryPreservesComposerAndRetainedTranscript(path: String) async throws {
+        let owner = try await fixture(); defer { cleanup(owner) }
+        let prefs = FixturePreferences(); defer { prefs.clear() }
+        let audio = TestAudio(), backend = PreparationFixtureBackend()
+        let c = SpeechCoordinator(owner: owner, defaults: prefs.defaults, capture: audio, backend: backend)
+        defer { c.shutdown() }
+        let pane = owner.speechPane
+        pane.editAction?("Retained synthetic note")
+        let gate = SpeechTestGate()
+        switch path {
+        case "delayed": backend.assets.statuses = [.supported, .supported, .downloading, .installed]
+        case "no request": backend.assets.offersRequest = false
+        case "failure": backend.assets.failure = NSError(domain: "Fixture", code: 42)
+        default: backend.assets.gate = gate
+        }
+        func verifyComposer() async throws {
+            #expect(audio.starts == 0)
+            #expect(pane.result.string == "Retained synthetic note")
+            #expect(try await text(owner) == "Existing draft")
+            #expect(try await owner.webView.evaluateJavaScript("!!document.querySelector('#attachment') && window.sent===0") as? Bool == true)
+        }
+        c.prepareLanguage()
+        c.prepareLanguage()
+        if path == "cancel" {
+            try await wait { gate.entered }
+            c.cancel()
+        }
+        defer { if gate.entered { gate.release() } }
+        try await wait { c.phase == .ready }
+        try await verifyComposer()
+        #expect(backend.assets.requests == 1)
+        if path == "failure" || path == "no request" { #expect(c.lastFailure != nil) }
+        backend.assets.failure = nil
+        backend.assets.statuses = [.installed]
+        c.prepareLanguage()
+        try await wait { c.phase == .ready && c.diagnostic.contains("capability: ready") }
+        #expect(c.lastFailure == nil)
+        try await verifyComposer()
     }
 }
