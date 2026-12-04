@@ -72,6 +72,11 @@ import AppKit
                         }
                         row["speechPhase"] = String(describing: owner.speech.phase)
                         row["speechSourceSelected"] = owner.speechPane.selectedAudioSource != nil
+                        if !owner.speechPane.choices.isHidden, let table = owner.speechPane.choices.documentView as? NSTableView {
+                            row["speechChoiceCount"] = table.numberOfRows
+                            row["speechHighlightedRow"] = table.selectedRow
+                            row["speechFirstVisibleRow"] = table.rows(in: table.visibleRect).location
+                        }
                         row["speechRecordTitle"] = owner.speechPane.record.title
                         row["speechRecordEnabled"] = owner.speech.canRecord
                     }

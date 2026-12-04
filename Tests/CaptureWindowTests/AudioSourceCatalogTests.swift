@@ -1,5 +1,5 @@
 import Testing
-import Foundation
+import AppKit
 @testable import CaptureShieldLab
 
 struct AudioSourceCatalogTests {
@@ -45,5 +45,47 @@ struct AudioSourceCatalogTests {
         #expect(owner(8, 1, helper) == nil)
         #expect(owner(8, 7, URL(fileURLWithPath: "/Apps/Browser.app.backup/Contents/Helper")) == nil)
         #expect(owner(8, 7, nil) == nil)
+    }
+}
+
+@MainActor struct AudioSourcePickerTests {
+    @Test func lateReadCannotReopenDismissedPickerOrReplaceTarget() async throws {
+        _ = NSApplication.shared
+        let pane = SpeechPane()
+        let original = AudioSource(bundleID: "original", name: "Original", pid: 1)
+        pane.setSources([original], savedBundle: original.bundleID)
+        pane.setSharingMode(.legacy); pane.showSourceSettings()
+        var pending: CheckedContinuation<[AudioSource], Never>?
+        pane.readSources = { await withCheckedContinuation { pending = $0 } }
+        pane.requestPicker()
+        for _ in 0..<50 where pending == nil { try await Task.sleep(for: .milliseconds(10)) }
+        let reply = try #require(pending)
+        pane.closeChoices()
+        reply.resume(returning: [])
+        await Task.yield()
+        #expect(pane.choices.isHidden && pane.selectedAudioSource == original)
+    }
+    @Test func normalMenuActionsAndStarAreIndependentOfRecordingTarget() throws {
+        _ = NSApplication.shared
+        let pane = SpeechPane()
+        let selected = AudioSource(bundleID: "selected", name: "Current", pid: 1)
+        let other = AudioSource(bundleID: "unlisted", name: "Custom 电话", pid: 2)
+        pane.setSources([other, selected], savedBundle: selected.bundleID)
+        pane.showSourceSettings()
+        var picks = 0, saved: [String] = []
+        pane.sourceAction = { picks += 1 }
+        pane.persistFavorites = { saved = $0 }
+        let menu = try #require(pane.source.menu)
+        let all = menu.indexOfItem(withTitle: "All apps…")
+        try #require(all >= 0)
+        menu.performActionForItem(at: all)
+        try #require(!pane.choices.isHidden && pane.choices.toggleFavorite != nil)
+        let row = try #require(pane.catalog.apps.firstIndex(of: other))
+        pane.choices.toggleFavorite?(row)
+        #expect(saved == [other.bundleID] && pane.selectedAudioSource == selected && picks == 0)
+        pane.choices.toggleFavorite?(row)
+        #expect(saved.isEmpty && pane.selectedAudioSource == selected && picks == 0)
+        pane.choices.choose?(row)
+        #expect(picks == 1 && pane.selectedAudioSource == other)
     }
 }

@@ -698,3 +698,32 @@ extension SpeechRecoveryTests {
         try await verifyComposer()
     }
 }
+
+extension SpeechTests {
+    @Test func sixRecommendationsScrollInsideFourRowViewport() async throws {
+        let owner = try await fixture(); defer { cleanup(owner) }
+        let pane = owner.speechPane
+        let sources = try await PreviewAudioCapture().sources()
+        for size in [NSSize(width: 640, height: 480), NSSize(width: 980, height: 700)] {
+            owner.window?.setFrame(NSRect(origin: NSPoint(x: 100, y: 100), size: size), display: true)
+            owner.applyPreferences(.init(mode: .legacy))
+            owner.showSpeechPane(true); pane.showSourceSettings()
+            pane.readSources = { sources }
+            pane.setSources(sources, savedBundle: "synthetic.offline.audio")
+            pane.sourceButton.performClick(nil)
+            try await wait { !pane.choices.isHidden }
+            owner.window?.contentView?.layoutSubtreeIfNeeded()
+            let table = try #require(pane.choices.documentView as? NSTableView)
+            #expect(table.numberOfRows == 6)
+            let first = table.rect(ofRow: 0), last = table.rect(ofRow: 5)
+            #expect(table.visibleRect.intersects(first))
+            #expect(!table.visibleRect.intersects(last))
+            #expect(pane.choices.contentView.bounds.height <= 4 * (table.rowHeight + table.intercellSpacing.height) + 4)
+            for _ in 0..<5 { pane.choices.step(1) }
+            #expect(table.selectedRow == 5)
+            #expect(table.visibleRect.intersects(last))
+            pane.choices.cancelChoice?()
+            #expect(pane.selectedAudioSource?.bundleID == "synthetic.offline.audio")
+        }
+    }
+}

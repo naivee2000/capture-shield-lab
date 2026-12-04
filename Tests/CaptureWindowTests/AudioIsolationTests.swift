@@ -54,6 +54,16 @@ import CoreGraphics
             #expect(tone > 0.0005)
             #expect(tone > 20 * interference)
         }
+        players[0].terminate()
+        for _ in 0..<30 where !players[0].isTerminated { try await Task.sleep(for: .milliseconds(100)) }
+        try #require(players[0].isTerminated)
+        do {
+            try await service.start(source: targets[0])
+            _ = await service.stop()
+            Issue.record("The vanished source must not start capture of the remaining player.")
+        } catch let error as SpeechFailure {
+            #expect(error.stage == .source)
+        }
     }
     private func magnitude(_ samples: [Float], at frequency: Double) -> Double {
         // Fixed trailing window ignores the silent startup and never writes audio.

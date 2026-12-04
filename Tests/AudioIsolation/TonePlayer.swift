@@ -22,21 +22,20 @@ import AVFoundation
         engine.attach(player); engine.connect(player, to: engine.mainMixerNode, format: format)
         // Start playback only after the test has selected a silent fixture.
         let marker = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("play")
-        var playing = false
-        _ = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
-            MainActor.assumeIsolated {
-                if !playing && FileManager.default.fileExists(atPath: marker.path) {
-                    playing = true
-                    do {
-                        try engine.start()
-                        player.scheduleBuffer(buffer, at: nil, options: .loops)
-                        player.play()
-                    } catch { app.terminate(nil) }
-                }
-            }
+        // Scheduling a looping buffer completes synchronously. Waiting for its
+        // playback completion here would prevent the player from starting.
+        let play: @MainActor () throws -> Void = {
+            try engine.start()
+            player.scheduleBuffer(buffer, at: nil, options: .loops)
+            player.play()
         }
-        _ = Timer.scheduledTimer(withTimeInterval: 45, repeats: false) { _ in
-            MainActor.assumeIsolated { app.terminate(nil) }
+        Task { @MainActor in
+            while !FileManager.default.fileExists(atPath: marker.path) { try await Task.sleep(for: .milliseconds(100)) }
+            do { try play() } catch { app.terminate(nil) }
+        }
+        Task { @MainActor in
+            try await Task.sleep(for: .seconds(45))
+            app.terminate(nil)
         }
         withExtendedLifetime((window, engine, player)) { app.run() }
     }

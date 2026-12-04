@@ -445,6 +445,16 @@ import XCTest
         let end = anchor.withOffset(CGVector(dx: from.x + dx - fixed.x, dy: from.y + dy - fixed.y))
         actualStart.click(forDuration: 0.2, thenDragTo: end)
     }
+    private func scrollIntoWebViewport(_ control: XCUIElement) {
+        let page = app.webViews.firstMatch
+        for _ in 0..<6 {
+            let center = CGPoint(x: control.frame.midX, y: control.frame.midY)
+            let viewport = page.frame.intersection(mainUI.frame)
+            if viewport.insetBy(dx: 2, dy: 2).contains(center) && control.isHittable { return }
+            page.scroll(byDeltaX: 0, deltaY: center.y >= viewport.midY ? -200 : 200)
+        }
+        XCTFail("Fixture control did not enter the web viewport")
+    }
     func testCompactWindowMovementCompositionAndVisibility() throws {
         wait("Small initial window") { abs((self.mainWindow()["width"] as? Double ?? 0) - 640) < 1 }
         editor.click(); editor.typeText("Small window text")
@@ -453,7 +463,7 @@ import XCTest
         mainUI.typeKey(.upArrow, modifierFlags: [.command, .shift])
         wait("Window moved 40 points") { abs((self.mainWindow()["y"] as? Double ?? before) - before - 40) < 1 }
         let begin = app.webViews.buttons["Begin synthetic composition"].firstMatch
-        begin.hover()
+        scrollIntoWebViewport(begin)
         wait("Composition fixture control is visible") { begin.isHittable }
         begin.click()
         let compositionStatus = app.webViews.textFields["Synthetic composition status"].firstMatch
@@ -463,7 +473,7 @@ import XCTest
         mainUI.typeKey(.upArrow, modifierFlags: [.command, .shift])
         XCTAssertEqual(mainWindow()["y"] as? Double, composingY)
         let commit = app.webViews.buttons["Commit synthetic composition"].firstMatch
-        commit.hover()
+        scrollIntoWebViewport(commit)
         wait("Commit fixture control is visible") { commit.isHittable }
         commit.click()
         wait("Synthetic composition ended") { self.mainWindow()["composing"] as? Bool == false }
@@ -490,7 +500,9 @@ import XCTest
         XCTAssertTrue(normal.isHittable)
         let initial = try XCTUnwrap(record()["menuTrackingStarts"] as? Int)
         normal.click()
-        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+        menuClick("All apps…")
+        XCTAssertTrue(app.textViews["speech-source-search"].firstMatch.isHittable)
+        click("speech-all-apps")
         wait("Normal source opened a native menu") { (self.record()["menuTrackingStarts"] as? Int ?? 0) > initial }
         mainUI.radioButtons["Legacy"].click()
         let source = app.buttons["speech-inline-source"].firstMatch
@@ -501,22 +513,30 @@ import XCTest
         XCTAssertTrue(mainUI.buttons["Paste Image"].isHittable)
         click("legacy-more")
         let list = app.tables["speech-inline-options"].firstMatch
+        let footer = app.buttons["speech-all-apps"].firstMatch
         source.click()
-        wait("Six recommended source rows") { list.isHittable && list.descendants(matching: .tableRow).count == 6 }
-        app.typeKey(XCUIKeyboardKey.downArrow, modifierFlags: [])
+        wait("Six recommended rows and accessible fixed footer") {
+            list.exists && footer.isHittable && self.mainWindow()["speechChoiceCount"] as? Int == 6
+        }
+        let fixedY = footer.frame.midY
+        for _ in 0..<5 { app.typeKey(XCUIKeyboardKey.downArrow, modifierFlags: []) }
+        wait("Keyboard reached the last recommendation and scrolled") {
+            self.mainWindow()["speechHighlightedRow"] as? Int == 5 && (self.mainWindow()["speechFirstVisibleRow"] as? Int ?? 0) > 0
+        }
+        XCTAssertEqual(footer.frame.midY, fixedY, accuracy: 1)
         app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
         wait("Escape keeps the previous source") {
-            !list.isHittable && source.value as? String == "Synthetic audio (no capture)"
+            !footer.isHittable && source.value as? String == "Synthetic audio (no capture)"
         }
         source.click()
-        wait("List reopens") { list.isHittable }
+        wait("List reopens") { footer.isHittable && list.exists }
         app.typeKey(XCUIKeyboardKey.downArrow, modifierFlags: [])
         wait("Arrow highlights the second source before confirmation") {
-            list.descendants(matching: .tableRow).element(boundBy: 1).isSelected
+            self.mainWindow()["speechHighlightedRow"] as? Int == 1
         }
         app.typeKey("\r", modifierFlags: [])
         wait("Return confirms highlighted source") {
-            !list.isHittable && source.value as? String == "Second synthetic source"
+            !footer.isHittable && source.value as? String == "Second synthetic source"
         }
         XCTAssertEqual(record()["menuTrackingStarts"] as? Int, before)
         XCTAssertEqual(mainWindow()["speechPhase"] as? String, "idle")
@@ -559,15 +579,15 @@ import XCTest
         XCTAssertEqual(source.value as? String, "Synthetic audio (no capture)")
         click("speech-all-apps")
         source.click()
-        let table = app.tables["speech-inline-options"].firstMatch
-        wait("Favorite joined the short list") { table.staticTexts.containing(NSPredicate(format: "value CONTAINS %@", "Unlisted")).count > 0 }
+        let footer = app.buttons["speech-all-apps"].firstMatch
+        wait("Shortlist opened after starring") { footer.isHittable && self.mainWindow()["speechChoiceCount"] as? Int == 6 }
         app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
         relaunch()
         click("toolbar-transcript")
         wait("Restored current source after restart") { self.mainWindow()["speechSourceSelected"] as? Bool == true }
         click("speech-settings")
         source.click()
-        wait("Favorite survived restart") { table.isHittable && table.staticTexts.containing(NSPredicate(format: "value CONTAINS %@", "Unlisted")).count > 0 }
+        wait("Shortlist reopened after restart") { footer.isHittable && self.mainWindow()["speechChoiceCount"] as? Int == 6 }
         app.typeKey(XCUIKeyboardKey.downArrow, modifierFlags: [])
         app.typeKey("\r", modifierFlags: [])
         wait("Explicit choice selected favorite") { (source.value as? String)?.contains("Unlisted") == true }
