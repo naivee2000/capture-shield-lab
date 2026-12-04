@@ -1,5 +1,23 @@
 # Observed compatibility
 
+## Version 0.6.11 menus and transient UI
+
+Candidate `fd8b42f65a02` passed 15 packaged UI scenarios in three consecutive rounds on each Apple Silicon host: macOS 15.8.2 (24H232), 26.7.2 (25G332) and 27.0.1 (26A434). Native and script suites and the deliberate negative controls passed on all three. A clean local clone built, signed and registered both applications with a macOS 15.6 deployment floor. [Sanitized results](validation-legacy-menus-0611.json) · [CI run](https://github.com/naivee2000/capture-shield-lab/actions/runs/47277745720)
+
+On Apple Silicon macOS 26.6.2 (25G83), an independent ScreenCaptureKit display capture reproduced the build 19 source menu over a synthetic background. In the signed build 20 preview, keyboard input selected the second source and the open list's sampled area showed the background. The Normal source menu triggered the AppKit tracking counter. The Legacy list, compact More commands and image actions recorded zero menu opens. At 640 × 480, transcription is directly accessible in Legacy.
+
+| Interaction | Development Mac observation |
+|---|---|
+| Source list | Three baseline trials showed the native menu. Three isolated trials with the window-local list showed the synthetic background throughout the open-list samples. The full-display filter excluded no windows and included the cursor. The local control was hit-tested. Normal and post-dismissal/quit controls were checked. |
+| Transcript and Compatibility right-click | The original text menus changed the background match from 99.9% to 42.0% and 57.2% respectively. With inline text actions, both measured 99.9% before, during and after the click, with zero native menu opens. Select All and the read-only/editable action differences were checked locally. |
+| Moving, resizing, cropping, hover | Title dragging, the Legacy grip and crop/reset/cancel were exercised in the packaged UI. Two centered grip-hover trials showed no additional sustained change between the immediate cursor sample and the dwell sample. This does not measure every tooltip, cursor image or transient frame. |
+| Web right-click and outgoing drags | The chat WebView consumes native right-clicks. A synthetic editor right-click did not open a native menu or change the sampled background. Text and image gestures started native drag sessions. A sampled region away from the pointer remained clear during one confirmed text drag. Image/link drag-image visibility, especially at the pointer, needs receiver testing. |
+| Sheets, popups and system UI | Synthetic dialog and popup interaction and sharing attributes were checked. Physical IME candidates, system permission prompts and receiver cursor rendering have separate verification requirements. |
+
+The screen region requested directly from the screenshot API produced different readings from a crop of a full-display frame. Two preliminary release trials also had a nonuniform background at the dismissal/quit controls while other native UI tests were running. These samples were excluded. Final isolated trials placed the QA background directly behind the tested window and checked the same list location after exit. Results describe sampled frames from this capture path; they do not establish receiver behavior or absence of a brief flash.
+
+Teams desktop, Meet in Chrome and Zoom desktop full-display receivers are individually **not-tested for this release**. [Receiver procedure](testing.md#build-20-menu-and-drag-checks)
+
 ## Version 0.6.10 language preparation
 
 The clean candidate `0e8ff1d64feb` passed 14 packaged UI scenarios in each of three rounds on Apple Silicon macOS 15.8.2 (24H232), 26.7.2 (25G332) and 27.0.1 (26A434). All three hosts passed their native, script and negative-control checks. CI used the offline speech fixture. [Recorded environments and results](validation-language-0610.json) · [CI run](https://github.com/naivee2000/capture-shield-lab/actions/runs/46731720524)

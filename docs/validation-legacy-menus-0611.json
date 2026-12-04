@@ -1,0 +1,243 @@
+{
+  "source_commit": "fd8b42f65a02fe731fa3dfd913160ea4233506a5",
+  "application": "0.6.11 (20)",
+  "minimum": "15.6",
+  "local": {
+    "system": "26.6.2",
+    "system_build": "25G83",
+    "architecture": "arm64",
+    "swift": "6.2.4",
+    "sdk": "26.2",
+    "apps": [
+      {
+        "app": "CaptureShieldLab",
+        "version": "0.6.11",
+        "build": "20",
+        "commit": "fd8b42f65a02",
+        "minimum": "15.6",
+        "signature": "pass",
+        "sha256": "83a355a75526a2ff43c777065efc750fbc35f42da5790ef9c9c05e2be1b96cc6",
+        "registration": "pass"
+      },
+      {
+        "app": "CaptureProbe",
+        "version": "0.6.11",
+        "build": "20",
+        "commit": "fd8b42f65a02",
+        "minimum": "15.6",
+        "signature": "pass",
+        "sha256": "4c4be391e297c3151097fb9074b9f071ab7afa30c8023d75f8642fb8d050eb1c",
+        "registration": "pass"
+      }
+    ],
+    "full_display_source_test": {
+      "capture": "ScreenCaptureKit, display filter with zero exclusions, system cursor included, synthetic backdrop, region sampled in memory from complete frame",
+      "metric": "fraction matching synthetic background in stable open-menu/list samples",
+      "old_build_19": [
+        0,
+        0,
+        0
+      ],
+      "new_build_20": [
+        1,
+        1,
+        1
+      ],
+      "new_normal_control": [
+        0,
+        0,
+        0
+      ],
+      "new_post_quit_list_region": [
+        1,
+        1,
+        1
+      ],
+      "measured_app_source": "fd8b42f65a02",
+      "excluded_trials": "Region-requested screenshot results were unsuitable for a whole-display verdict. Two preliminary frame trials failed background controls while other UI tests ran. Retained as invalid. Isolated trials verified hit position and both post-quit regions."
+    },
+    "context_menu_background": {
+      "metric": "fraction of the sampled area matching the synthetic background, cursor included",
+      "before_fix": {
+        "diagnostic text context before": 0.999,
+        "diagnostic text context active": 0.572,
+        "diagnostic text context after": 0.999,
+        "transcript context before": 0.999,
+        "transcript context active": 0.42,
+        "transcript context after": 0.999
+      },
+      "after_fix": {
+        "diagnostic text context before": 0.999,
+        "diagnostic text context active": 0.999,
+        "diagnostic text context after": 0.999,
+        "transcript context before": 0.999,
+        "transcript context active": 0.999,
+        "transcript context after": 0.999
+      },
+      "measured_app_source": "951dc3a571b2",
+      "application_sources_identical_in_delivery": true
+    },
+    "local_packaged_checks": [
+      "Normal native menu positive control, Legacy keyboard selection/cancellation and same selection after switching back",
+      "Compact direct transcription and More, image preparation, crop, reset, cancel and Compatibility method",
+      "Read-only and editable local text actions, selection, sheet and popup ownership",
+      "Title drag, resize grip, hover and outgoing native drag gestures with synthetic data"
+    ],
+    "local_xctest": "not-tested: developer host has Command Line Tools only; hosted matrix supplies XCTest results",
+    "native_process_counts": [
+      150,
+      10,
+      1
+    ],
+    "native_passed": 159,
+    "native_optional_skipped": 2,
+    "script_tests": 20
+  },
+  "receiver_full_display": {
+    "Teams desktop": "not-tested",
+    "Google Meet in Chrome": "not-tested",
+    "Zoom desktop": "not-tested"
+  },
+  "not_verified": [
+    "Transient-frame absence",
+    "Web drag previews at the pointer; link native session unconfirmed",
+    "Physical IME, system prompts and real-chat surfaces"
+  ],
+  "earlier_validation_findings": [
+    "Build 19 source/locale selectors still exposed native popup controls (red test).",
+    "Initial XCTest runner used an unavailable rows query; switched to the supported tableRow element type.",
+    "At minimum size the original transcription entry required native overflow. The Legacy toolbar now provides direct access. Normal overflow must be found by its visible title.",
+    "Old local transcript and diagnostic context menus projected into display samples. The window-owned text command rows passed the equivalent pixel and interaction checks.",
+    "All three hosts passed 14 of 15 UI scenarios in the first round of 59f986a. The history test expected a direct Legacy Compatibility button. It now opens More first; the unchanged application passed that path locally."
+  ],
+  "ci": {
+    "status": "pass",
+    "run": 47277745720,
+    "source_commit": "fd8b42f65a02fe731fa3dfd913160ea4233506a5",
+    "hosts": [
+      {
+        "job_id": 144855538893,
+        "system": "15.8.2",
+        "build": "24H232",
+        "xcode": "Xcode 26.3",
+        "swift": "swift-driver version: 1.127.15 Apple Swift version 6.2.4 (swiftlang-6.2.4.1.4 clang-1700.6.4.2)",
+        "sdk": "26.2",
+        "architecture": "arm64",
+        "application_sha256": "c9802124e9d4a564c56cbc3f3a06a4ef2b79efaa268bedfd8bf9bb7f4bf8bb66",
+        "native_counts": [
+          150,
+          10,
+          1
+        ],
+        "script_tests": 20,
+        "ui_rounds": [
+          {
+            "round": 1,
+            "passed": 15,
+            "failed": 0,
+            "skipped": 0,
+            "exit_code": 0
+          },
+          {
+            "round": 2,
+            "passed": 15,
+            "failed": 0,
+            "skipped": 0,
+            "exit_code": 0
+          },
+          {
+            "round": 3,
+            "passed": 15,
+            "failed": 0,
+            "skipped": 0,
+            "exit_code": 0
+          }
+        ],
+        "negative_controls": "pass",
+        "cleanup": "pass"
+      },
+      {
+        "job_id": 144855539195,
+        "system": "26.7.2",
+        "build": "25G332",
+        "xcode": "Xcode 26.6",
+        "swift": "swift-driver version: 1.148.6 Apple Swift version 6.3.3 (swiftlang-6.3.3.1.3 clang-2100.1.1.101)",
+        "sdk": "26.5",
+        "architecture": "arm64",
+        "application_sha256": "2c7b61ad0d3caae448f2db579f9bfe2d8995e93542d7b8b33ff62d5cb3ce68ef",
+        "native_counts": [
+          150,
+          10,
+          1
+        ],
+        "script_tests": 20,
+        "ui_rounds": [
+          {
+            "round": 1,
+            "passed": 15,
+            "failed": 0,
+            "skipped": 0,
+            "exit_code": 0
+          },
+          {
+            "round": 2,
+            "passed": 15,
+            "failed": 0,
+            "skipped": 0,
+            "exit_code": 0
+          },
+          {
+            "round": 3,
+            "passed": 15,
+            "failed": 0,
+            "skipped": 0,
+            "exit_code": 0
+          }
+        ],
+        "negative_controls": "pass",
+        "cleanup": "pass"
+      },
+      {
+        "job_id": 144855539246,
+        "system": "27.0.1",
+        "build": "26A434",
+        "xcode": "Xcode 27.2",
+        "swift": "swift-driver version: 1.168.6 Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)",
+        "sdk": "27.2",
+        "architecture": "arm64",
+        "application_sha256": "205617f1c0d0fdb500acf2e4b0219666221665b9c4edd7db2e23ace63ccad32f",
+        "native_counts": [
+          150,
+          10,
+          1
+        ],
+        "script_tests": 20,
+        "ui_rounds": [
+          {
+            "round": 1,
+            "passed": 15,
+            "failed": 0,
+            "skipped": 0,
+            "exit_code": 0
+          },
+          {
+            "round": 2,
+            "passed": 15,
+            "failed": 0,
+            "skipped": 0,
+            "exit_code": 0
+          },
+          {
+            "round": 3,
+            "passed": 15,
+            "failed": 0,
+            "skipped": 0,
+            "exit_code": 0
+          }
+        ],
+        "negative_controls": "pass",
+        "cleanup": "pass"
+      }
+    ]
+  }
+}
