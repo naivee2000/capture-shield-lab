@@ -150,7 +150,9 @@ import XCTest
         let control = mainUI.descendants(matching: .any).matching(identifier: id).firstMatch
         if !control.isHittable && id == "toolbar-transcript" {
             mainUI.toolbars.popUpButtons.firstMatch.click()
-            menuClick("toolbar-menu-transcript"); return
+            // AppKit assigns its own AX identifier when copying this command
+            // into the native overflow. Its visible title remains stable.
+            menuClick("Transcription"); return
         }
         if !control.isHittable && id.hasPrefix("zoom-") {
             let overflow = mainUI.toolbars.popUpButtons.firstMatch
