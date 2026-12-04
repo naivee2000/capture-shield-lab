@@ -474,6 +474,44 @@ import XCTest
         finder.typeKey("m", modifierFlags: [.command, .shift])
         wait("Window restored") { self.mainWindow()["miniaturized"] as? Bool == false }
     }
+    func testCompactLegacySourceSelectionStaysInWindow() throws {
+        editor.click(); editor.typeText("Source choice fixture")
+        click("toolbar-transcript")
+        wait("Audio sources loaded") { self.mainWindow()["speechSourceSelected"] as? Bool == true }
+        click("speech-settings")
+        let normal = app.popUpButtons["Audio source application"].firstMatch
+        XCTAssertTrue(normal.isHittable)
+        let initial = try XCTUnwrap(record()["menuTrackingStarts"] as? Int)
+        normal.click()
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+        wait("Normal source opened a native menu") { (self.record()["menuTrackingStarts"] as? Int ?? 0) > initial }
+        mainUI.radioButtons["Legacy"].click()
+        let source = app.buttons["speech-inline-source"].firstMatch
+        XCTAssertTrue(source.waitForExistence(timeout: 10))
+        let before = try XCTUnwrap(record()["menuTrackingStarts"] as? Int)
+        let list = app.tables["speech-inline-options"].firstMatch
+        source.click()
+        wait("Two in-window source rows") { list.isHittable && list.rows.count == 2 }
+        app.typeKey(XCUIKeyboardKey.downArrow, modifierFlags: [])
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+        wait("Escape keeps the previous source") {
+            !list.isHittable && source.value as? String == "Synthetic audio (no capture)"
+        }
+        source.click()
+        wait("List reopens") { list.isHittable }
+        app.typeKey(XCUIKeyboardKey.downArrow, modifierFlags: [])
+        app.typeKey("\r", modifierFlags: [])
+        wait("Return confirms highlighted source") {
+            !list.isHittable && source.value as? String == "Second synthetic source"
+        }
+        XCTAssertEqual(record()["menuTrackingStarts"] as? Int, before)
+        XCTAssertEqual(mainWindow()["speechPhase"] as? String, "idle")
+        draftContains("Source choice fixture")
+        waitText("Images: 0 · Sends: 0")
+        mainUI.radioButtons["Normal"].click()
+        wait("Normal restored the same selection") { normal.isHittable && normal.value as? String == "Second synthetic source" }
+    }
+
     func testSpeechUIAppendCancelAndPreserveImage() throws {
         editor.click(); editor.typeText("Existing speech draft")
         loadImage(); click("image-add"); waitText("Images: 1 · Sends: 0")

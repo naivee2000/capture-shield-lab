@@ -65,6 +65,7 @@ import CaptureCore
             : "Drag to crop, or keep the full image. Adding may upload it to ChatGPT; send your message yourself.")
         if view.superview == nil { view.autoresizingMask = [.width, .height]; root.addSubview(view) }
         updateLayout()
+        owner?.speechPane.closeChoices()
         view.isHidden = false; owner?.window?.makeFirstResponder(view)
     }
     func updateLayout() {

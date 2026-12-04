@@ -1,0 +1,73 @@
+import AppKit
+
+/// A single selection inside the owning content view. Arrow keys only move
+/// the highlight; an explicit click or Return delivers the choice.
+@MainActor final class InlineChoiceList: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
+    private final class ChoiceTable: NSTableView {
+        var confirm: (() -> Void)?
+        var cancel: (() -> Void)?
+        override func keyDown(with event: NSEvent) {
+            switch event.keyCode {
+            case 36, 76:
+                if !event.isARepeat { confirm?() }
+            case 53: cancel?()
+            default: super.keyDown(with: event)
+            }
+        }
+    }
+    private let table = ChoiceTable()
+    private var titles: [String] = []
+    var choose: ((Int) -> Void)?
+    var cancelChoice: (() -> Void)?
+    private(set) var listHeight: CGFloat = 0
+    private var height: NSLayoutConstraint!
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        hasVerticalScroller = true; autohidesScrollers = true
+        borderType = .lineBorder
+        let column = NSTableColumn(identifier: .init("choice"))
+        table.addTableColumn(column)
+        table.headerView = nil; table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        table.autoresizingMask = [.width]; table.rowHeight = 22
+        table.delegate = self; table.dataSource = self
+        table.target = self; table.action = #selector(clicked)
+        table.confirm = { [weak self] in self?.confirmHighlight() }
+        table.cancel = { [weak self] in self?.cancelChoice?() }
+        table.setAccessibilityIdentifier("speech-inline-options")
+        documentView = table
+        height = heightAnchor.constraint(equalToConstant: 0)
+        height.isActive = true; isHidden = true
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+    func display(_ options: [String], selected: Int, label: String) {
+        titles = options; table.reloadData()
+        table.setAccessibilityLabel(label)
+        listHeight = CGFloat(min(4, options.count)) * (table.rowHeight + table.intercellSpacing.height) + 4
+        height.constant = listHeight; isHidden = false
+        let row = options.indices.contains(selected) ? selected : 0
+        if options.indices.contains(row) {
+            table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+            table.scrollRowToVisible(row)
+        }
+        window?.makeFirstResponder(table)
+    }
+    func dismiss() {
+        isHidden = true; titles = []; table.reloadData()
+        height.constant = 0; listHeight = 0
+    }
+    func numberOfRows(in tableView: NSTableView) -> Int { titles.count }
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        guard titles.indices.contains(row) else { return nil }
+        let label = NSTextField(labelWithString: titles[row])
+        label.lineBreakMode = .byTruncatingMiddle
+        label.allowsExpansionToolTips = false
+        return label
+    }
+    @objc private func clicked() {
+        if titles.indices.contains(table.clickedRow) { choose?(table.clickedRow) }
+    }
+    private func confirmHighlight() {
+        if titles.indices.contains(table.selectedRow) { choose?(table.selectedRow) }
+    }
+}

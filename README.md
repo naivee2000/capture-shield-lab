@@ -3,6 +3,8 @@
 A native ChatGPT web window and a separate macOS capture-protection lab. Can the window remain visible locally while disappearing from a full-display capture?
 
 **Experimental. No universal invisibility claim.**
+**Version 0.6.11 / build 20** opens the Legacy audio source and retained-segment lists inside the current window. Click a row or use the arrows and Return to choose; Escape keeps your previous selection. Legacy language and screenshot-method settings use segments. Normal uses the standard macOS menus. Shared-screen results depend on the presenting client and its capture settings.
+
 **Version 0.6.10 / build 19** keeps language readiness when changing audio sources. Selecting another language checks its on-device status. Prepare language shows installation and verification progress. Record checks readiness again before audio starts. If preparation fails, open Compatibility for the selected locale, reservation, module status, installation step and error code. Retry in the same window.
 
 Version 0.6.9 fixed the first Record after launch, cancelling a screenshot retake, crop failure handling and window commands during local login reset. Open **Compatibility…** to check the running app version, build and source commit after updating.

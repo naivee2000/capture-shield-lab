@@ -14,6 +14,14 @@ import CaptureCore
     let discard = NSButton(title: "Cancel", target: nil, action: nil)
     let review = NSButton(title: "Review transcript", target: nil, action: nil)
     let reviewSelection = NSPopUpButton()
+    let sourceButton = NSButton(title: "Choose source", target: nil, action: nil)
+    let reviewButton = NSButton(title: "Pending text", target: nil, action: nil)
+    let languageSegments = NSSegmentedControl(labels: TranscriptionLanguage.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
+    let choices = InlineChoiceList()
+    private enum Choice { case source, review }
+    private var openChoice: Choice?
+    private var legacy = false
+    private var loadedSources = false
     private let summary = NSTextField(labelWithString: "Ready")
     private let clock = NSTextField(labelWithString: "00:00 / 02:00")
     private let settings = NSButton(image: NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: "Audio settings")!, target: nil, action: nil)
@@ -58,6 +66,19 @@ import CaptureCore
         languageState.setAccessibilityIdentifier("speech-language-readiness")
         languageState.setAccessibilityLabel("On-device language readiness")
         prepare.setAccessibilityIdentifier("speech-prepare")
+        sourceButton.setAccessibilityLabel("Audio source application"); sourceButton.setAccessibilityIdentifier("speech-inline-source")
+        reviewButton.setAccessibilityLabel("Transcript delivery status"); reviewButton.setAccessibilityIdentifier("speech-inline-review")
+        languageSegments.setAccessibilityLabel("Transcription language"); languageSegments.setAccessibilityIdentifier("speech-inline-language")
+        sourceButton.target = self; sourceButton.action = #selector(showSources)
+        reviewButton.target = self; reviewButton.action = #selector(showReviews)
+        languageSegments.target = self; languageSegments.action = #selector(selectSegment)
+        choices.choose = { [weak self] in self?.commitChoice($0) }
+        choices.cancelChoice = { [weak self] in self?.closeChoices(restoreFocus: true) }
+        sourceButton.lineBreakMode = .byTruncatingMiddle
+        sourceButton.allowsExpansionToolTips = false
+        sourceButton.widthAnchor.constraint(lessThanOrEqualToConstant: 190).isActive = true
+        sourceButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        [sourceButton, reviewButton, languageSegments].forEach { $0.controlSize = .small }
         refresh.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: "Refresh sources")
         refresh.setAccessibilityLabel("Refresh sources"); refresh.toolTip = "Refresh audio applications"
         let bindings: [(NSButton, Selector)] = [(record, #selector(recordClicked)), (prepare, #selector(prepareClicked)),
@@ -82,7 +103,7 @@ import CaptureCore
         clock.setAccessibilityLabel("Recording elapsed time")
         let row = NSStackView(views: [record, summary, clock, review, discard, settings, details, close]); row.spacing = 6
         row.heightAnchor.constraint(equalToConstant: 28).isActive = true
-        settingsRow = NSStackView(views: [source, language, refresh, prepare, languageState]); settingsRow.spacing = 8
+        settingsRow = NSStackView(views: [source, sourceButton, language, languageSegments, refresh, prepare, languageState]); settingsRow.spacing = 8
         status.font = .systemFont(ofSize: 12); status.maximumNumberOfLines = 3
         status.setAccessibilityLabel("Transcription details")
         result.isEditable = false; result.isSelectable = true; result.font = .systemFont(ofSize: 13)
@@ -97,13 +118,14 @@ import CaptureCore
         reviewSelection.setAccessibilityLabel("Transcript delivery status")
         reviewSelection.controlSize = .small
         reviewSelection.target = self; reviewSelection.action = #selector(reviewSelectionChanged)
-        resultButtons = NSStackView(views: [reviewSelection, add]); resultButtons.spacing = 8
+        resultButtons = NSStackView(views: [reviewSelection, reviewButton, add]); resultButtons.spacing = 8
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 4
-        [row, settingsRow!, status, scroll, resultButtons!].forEach { stack.addArrangedSubview($0) }
+        [row, settingsRow!, status, scroll, resultButtons!, choices].forEach { stack.addArrangedSubview($0) }
         stack.translatesAutoresizingMaskIntoConstraints = false; addSubview(stack)
         NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8), stack.topAnchor.constraint(equalTo: topAnchor, constant: 4),
             row.widthAnchor.constraint(equalTo: stack.widthAnchor), status.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            choices.widthAnchor.constraint(equalTo: stack.widthAnchor),
             settingsRow.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor), scroll.widthAnchor.constraint(equalTo: stack.widthAnchor)])
         editorHeight = scroll.heightAnchor.constraint(equalToConstant: 96); editorHeight.isActive = true
         add.isEnabled = false; refreshLayout()
@@ -124,7 +146,7 @@ import CaptureCore
         // Selecting all and replacing a retained transcript must not collapse
         // the editor at the moment the user deletes the old text.
         if result.string.isEmpty && !editable { transcriptExpanded = false }
-        if !idle { settingsExpanded = false }
+        if !idle { closeChoices(); settingsExpanded = false }
         switch phase {
         case .idle: summary.stringValue = busy ? "Preparing…" : (error ? "Needs attention" : "Ready · \(self.sourceName)")
         case .preparing: summary.stringValue = "Preparing · \(self.sourceName)"
@@ -136,11 +158,11 @@ import CaptureCore
         case .inserting: summary.stringValue = "Adding to draft…"
         case .ready: summary.stringValue = inserting ? "Adding to draft…" : (error ? "Review required" : "Transcript retained")
         }
-        summary.toolTip = self.sourceName + " · " + (language.titleOfSelectedItem ?? "")
+        summary.toolTip = legacy ? nil : self.sourceName + " · " + (language.titleOfSelectedItem ?? "")
         refreshLayout()
     }
     func showMessage(_ text: String, error: Bool = false) {
-        self.error = error; status.stringValue = text; details.toolTip = text
+        self.error = error; status.stringValue = text; details.toolTip = legacy ? nil : text
         details.image = NSImage(systemSymbolName: error ? "exclamationmark.circle" : "info.circle", accessibilityDescription: "Transcription details")
         if phase == .idle { summary.stringValue = busy ? "Preparing…" : (error ? "Needs attention" : "Ready · \(sourceName)") }
         if error && phase == .ready { summary.stringValue = "Review required" }
@@ -175,28 +197,78 @@ import CaptureCore
         status.isHidden = !detailsExpanded
         scroll.isHidden = !transcriptExpanded
         resultButtons.isHidden = !transcriptExpanded
-        reviewSelection.isHidden = reviewSelection.numberOfItems < 2
+        source.isHidden = legacy; language.isHidden = legacy
+        sourceButton.isHidden = !legacy; languageSegments.isHidden = !legacy
+        sourceButton.title = source.titleOfSelectedItem ?? "Choose source"
+        sourceButton.setAccessibilityValue(sourceButton.title)
+        sourceButton.isEnabled = source.isEnabled && source.numberOfItems > 0
+        languageSegments.selectedSegment = language.indexOfSelectedItem
+        languageSegments.isEnabled = language.isEnabled
+        reviewSelection.isHidden = legacy || reviewSelection.numberOfItems < 2
+        reviewButton.isHidden = !legacy || reviewSelection.numberOfItems < 2
+        reviewButton.title = reviewSelection.titleOfSelectedItem ?? "Pending text"
         settings.toolTip = settingsExpanded ? "Close audio settings" : "Audio source, language and preparation"
         let next = Self.compactHeight + (settingsExpanded ? 32 : 0) + (detailsExpanded ? 56 : 0)
-            + (transcriptExpanded ? editorHeight.constant + 32 : 0)
+            + (transcriptExpanded ? editorHeight.constant + 32 : 0) + (openChoice == nil ? 0 : choices.listHeight + 4)
         if preferredHeight != next { preferredHeight = next; heightChanged?() }
+    }
+    func setSharingMode(_ mode: ChatSharingMode) {
+        let next = mode == .legacy
+        guard next != legacy else { return }
+        closeChoices(); legacy = next
+        summary.toolTip = next ? nil : sourceName + " · " + (language.titleOfSelectedItem ?? "")
+        details.toolTip = next ? nil : status.stringValue
+        refreshLayout()
+    }
+    func closeChoices(restoreFocus: Bool = false) {
+        guard let previous = openChoice else { return }
+        openChoice = nil; choices.dismiss(); refreshLayout()
+        if restoreFocus { window?.makeFirstResponder(previous == .source ? sourceButton : reviewButton) }
+    }
+    private func show(_ choice: Choice) {
+        guard legacy else { return }
+        if openChoice == choice { closeChoices(restoreFocus: true); return }
+        let control = choice == .source ? source : reviewSelection
+        guard control.isEnabled, control.numberOfItems > 0 else { return }
+        openChoice = choice
+        choices.display(control.itemTitles, selected: control.indexOfSelectedItem,
+                        label: choice == .source ? "Audio sources" : "Transcript segments")
+        refreshLayout()
+    }
+    @objc private func showSources() { show(.source) }
+    @objc private func showReviews() { show(.review) }
+    private func commitChoice(_ index: Int) {
+        guard let choice = openChoice else { return }
+        let control = choice == .source ? source : reviewSelection
+        guard control.itemArray.indices.contains(index), control.isEnabled else { closeChoices(); return }
+        control.selectItem(at: index); closeChoices(restoreFocus: true)
+        if choice == .source { sourceSelected() } else { reviewSelectionChanged() }
+    }
+    @objc private func selectSegment() {
+        closeChoices()
+        language.selectItem(at: languageSegments.selectedSegment)
+        languageSelected()
     }
     func showSourceSettings() {
         if !settingsExpanded { toggleSettings() }
     }
     @objc func toggleSettings() {
+        closeChoices()
         settingsExpanded.toggle(); transcriptExpanded = false; detailsExpanded = false; refreshLayout()
     }
     @objc func toggleTranscript() {
+        closeChoices()
         guard !result.string.isEmpty || transcriptExpanded else { return }
         transcriptExpanded.toggle(); settingsExpanded = false; detailsExpanded = false; refreshLayout()
     }
     @objc private func toggleDetails() {
+        closeChoices()
         detailsExpanded.toggle(); settingsExpanded = false; transcriptExpanded = false; refreshLayout()
     }
     func setReviewItems(_ identifiers: [String], selected: String?) {
         let existing = reviewSelection.itemArray.compactMap { $0.representedObject as? String }
         if existing != identifiers || reviewSelection.numberOfItems == 0 {
+            if openChoice == .review { closeChoices() }
             reviewSelection.removeAllItems(); reviewSelection.addItem(withTitle: "Pending text")
             for (index, id) in identifiers.enumerated() {
                 reviewSelection.addItem(withTitle: "Check draft · segment \(index + 1)")
@@ -208,6 +280,8 @@ import CaptureCore
     @objc private func reviewSelectionChanged() { reviewSelectionAction?(reviewSelection.selectedItem?.representedObject as? String) }
     var selectedAudioSource: AudioSource? { source.selectedItem?.representedObject as? AudioSource }
     func setSources(_ sources: [AudioSource], savedBundle: String?) {
+        if openChoice == .source { closeChoices() }
+        let prior = selectedAudioSource
         let counts = Dictionary(grouping: sources, by: \.name).mapValues(\.count)
         let menu = NSMenu()
         for audio in sources {
@@ -217,7 +291,13 @@ import CaptureCore
         }
         source.menu = menu
         let matches = menu.items.filter { ($0.representedObject as? AudioSource)?.bundleID == savedBundle }
-        source.select(matches.count == 1 ? matches[0] : nil)
+        if let prior {
+            source.select(menu.items.first { ($0.representedObject as? AudioSource).map { $0.bundleID == prior.bundleID && $0.pid == prior.pid } == true })
+        } else {
+            source.select(!loadedSources && matches.count == 1 ? matches[0] : nil)
+        }
+        loadedSources = true
+        refreshLayout()
     }
     @objc private func recordClicked() { recordAction?() }
     @objc private func prepareClicked() { prepareAction?() }

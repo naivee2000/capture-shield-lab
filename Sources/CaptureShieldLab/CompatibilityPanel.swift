@@ -9,6 +9,7 @@ import CaptureCore
     private let checkPage: () async -> Void
     private let check = NSButton(title: "Check page compatibility", target: nil, action: nil)
     private let mode = NSPopUpButton()
+    private let segments = NSSegmentedControl(labels: ScreenshotMode.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
     private let snapshot: () -> CompatibilitySummary
     private let selectMode: (ScreenshotMode) -> Void
     private let didClose: () -> Void
@@ -33,7 +34,10 @@ import CaptureCore
         check.setAccessibilityIdentifier("check-page-compatibility")
         mode.addItems(withTitles: ScreenshotMode.allCases.map(\.title)); mode.target = self; mode.action = #selector(change)
         mode.setAccessibilityLabel("Screenshot method")
-        let picker = NSStackView(views: [NSTextField(labelWithString: "Screenshot method:"), mode]); picker.spacing = 12
+        segments.target = self; segments.action = #selector(changeSegment)
+        segments.setAccessibilityLabel("Screenshot method"); segments.setAccessibilityIdentifier("inline-screenshot-method")
+        segments.isHidden = true
+        let picker = NSStackView(views: [NSTextField(labelWithString: "Screenshot method:"), mode, segments]); picker.spacing = 12
         let note = NSTextField(wrappingLabelWithString: "Compatible uses the earlier screenshot API. Changing this setting does not capture, upload, reload the chat or change Legacy mode.")
         let copy = NSButton(title: "Copy diagnostic summary", target: self, action: #selector(copySummary))
         let refresh = NSButton(title: "Refresh", target: self, action: #selector(reload))
@@ -52,6 +56,14 @@ import CaptureCore
     @objc func reload() {
         let value = snapshot(); summary.string = value.text
         mode.selectItem(at: ScreenshotMode.allCases.firstIndex(of: value.mode) ?? 0)
+        segments.selectedSegment = mode.indexOfSelectedItem
+    }
+    func setSharingMode(_ sharing: ChatSharingMode) {
+        mode.isHidden = sharing == .legacy
+        segments.isHidden = sharing != .legacy
+    }
+    @objc private func changeSegment() {
+        mode.selectItem(at: segments.selectedSegment); change()
     }
     @objc private func checkCurrentPage() {
         guard check.isEnabled else { return }

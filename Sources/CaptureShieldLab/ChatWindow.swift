@@ -85,7 +85,7 @@ import CaptureCore
             let backend = PreviewSpeechBackend(failure: defaults.bool(forKey: "PreviewSpeechFailure"),
                                                assets: checkAppleAssets ? SpeechBackends.make() : nil)
             return SpeechCoordinator(owner: self, defaults: defaults,
-                                     capture: PreviewAudioCapture(twoSources: checkAppleAssets), backend: backend)
+                                     capture: PreviewAudioCapture(), backend: backend)
         }
         return SpeechCoordinator(owner: self, defaults: defaults)
     }()
@@ -313,6 +313,8 @@ import CaptureCore
     }
     func applyPreferences(_ value: ChatPreferences) {
         preferences = value
+        speechPane.setSharingMode(value.mode)
+        compatibilityPanel?.setSharingMode(value.mode)
         pinButton.state = value.alwaysOnTop ? .on : .off
         webView.pageZoom = Double(value.zoomPercent) / 100
         ChatPageAdapter.install(in: webView.configuration, preview: preview, mode: value.mode)
@@ -431,7 +433,9 @@ import CaptureCore
     (()=>{const es=[...document.querySelectorAll('[data-composer-markdown][contenteditable="true"],#prompt-textarea,textarea#mobile-composer-prompt')].filter(e=>e.getClientRects().length&&!e.disabled&&!e.readOnly&&!e.closest('[hidden],[inert],[aria-hidden="true"]'));
     if(es.length===1){es[0].focus({preventScroll:true});return document.activeElement===es[0];}return false;})()
     """#
-    func windowDidResignKey(_ notification: Notification) { cancelPendingFocus() }
+    func windowDidResignKey(_ notification: Notification) {
+        cancelPendingFocus(); speechPane.closeChoices()
+    }
     func setStatus(_ text: String) {
         lastStatus = text
         status.stringValue = shortcutWarning + (osUpgradeNotice ? "macOS/WebKit changed: retest appearance and sharing. " : "") + text
@@ -441,7 +445,10 @@ import CaptureCore
     }
     func setShortcutWarning(_ text: String) { shortcutWarning = text.isEmpty ? "" : text + " "; setStatus(lastStatus) }
     func noteOSUpgrade() { osUpgradeNotice = true; setStatus(lastStatus) }
-    func showSpeechPane(_ show: Bool) { speechPane.isHidden = !show; updateSpeechHeight() }
+    func showSpeechPane(_ show: Bool) {
+        if !show { speechPane.closeChoices() }
+        speechPane.isHidden = !show; updateSpeechHeight()
+    }
     private func updateSpeechHeight() {
         speechHeight.constant = speechPane.isHidden ? 0 : speechPane.preferredHeight
     }
@@ -478,6 +485,7 @@ import CaptureCore
             self?.compatibilityPanel = nil; self?.osUpgradeNotice = false
             if let self { self.setStatus(self.lastStatus) }
         })
+        panel.setSharingMode(preferences.mode)
         compatibilityPanel = panel; configureAppearance(of: panel.window)
         window.beginSheet(panel.window)
     }
@@ -550,6 +558,7 @@ import CaptureCore
     }
     @objc private func clearLogin() { askToClear?() }
     func windowShouldClose(_ sender: NSWindow) -> Bool { hideOrClose(); return !isMain }
+    func windowWillMiniaturize(_ notification: Notification) { speechPane.closeChoices() }
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { editingUndoManager }
     func windowDidMove(_ notification: Notification) {
         guard notification.object as? NSWindow === window else { return }

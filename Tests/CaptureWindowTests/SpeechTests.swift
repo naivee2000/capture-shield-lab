@@ -218,6 +218,17 @@ import CaptureCore
         #expect(try await text(owner) == "Existing draft")
         #expect(owner.speechPane.result.string.isEmpty)
     }
+    @Test func legacySpeechSettingsUseControlsInsideTheWindow() async throws {
+        let owner = try await fixture(); defer { cleanup(owner) }
+        owner.showSpeechPane(true)
+        owner.speechPane.showSourceSettings()
+        owner.applyPreferences(.init(mode: .legacy))
+        #expect(owner.speechPane.source.isHiddenOrHasHiddenAncestor)
+        #expect(owner.speechPane.language.isHiddenOrHasHiddenAncestor)
+        owner.applyPreferences(.init(mode: .normal))
+        #expect(!owner.speechPane.source.isHiddenOrHasHiddenAncestor)
+    }
+
     @Test func duplicateApplicationNamesNeverShiftSourceIdentity() {
         let pane = SpeechPane()
         let sources: [AudioSource] = [.init(bundleID: "test.one", name: "Duplicate", pid: 11),
@@ -227,6 +238,59 @@ import CaptureCore
         #expect(pane.selectedAudioSource == sources[2])
         pane.source.selectItem(at: 1)
         #expect(pane.selectedAudioSource?.bundleID == "test.two")
+    }
+    @Test func sourceRefreshKeepsTheSameProcessAndDismissesStaleRows() {
+        _ = NSApplication.shared
+        let pane = SpeechPane()
+        let first = AudioSource(bundleID: "fixture.app", name: "Fixture", pid: 20)
+        let second = AudioSource(bundleID: first.bundleID, name: first.name, pid: 21)
+        pane.setSources([first, second], savedBundle: first.bundleID)
+        #expect(pane.selectedAudioSource == nil)
+        pane.source.selectItem(at: 1)
+        pane.setSharingMode(.legacy); pane.showSourceSettings(); pane.sourceButton.performClick(nil)
+        #expect(!pane.choices.isHidden)
+        pane.setSources([second, first], savedBundle: first.bundleID)
+        #expect(pane.choices.isHidden && pane.selectedAudioSource == second)
+        pane.setSources([first], savedBundle: first.bundleID)
+        #expect(pane.selectedAudioSource == nil)
+        pane.setSources([first], savedBundle: first.bundleID)
+        #expect(pane.selectedAudioSource == nil)
+    }
+    @Test func compatibilityMethodFollowsWindowModeWithoutCapturing() async throws {
+        let owner = try await fixture(); defer { cleanup(owner) }
+        owner.applyPreferences(.init(mode: .legacy))
+        owner.showCompatibility()
+        let sheet = try #require(owner.window?.attachedSheet)
+        defer { owner.window?.endSheet(sheet); sheet.orderOut(nil) }
+        func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap { descendants($0) } }
+        let views = descendants(try #require(sheet.contentView))
+        let segmented = try #require(views.compactMap { $0 as? NSSegmentedControl }.first)
+        let popup = try #require(views.compactMap { $0 as? NSPopUpButton }.first)
+        #expect(!segmented.isHiddenOrHasHiddenAncestor && popup.isHiddenOrHasHiddenAncestor)
+        segmented.selectedSegment = 1
+        _ = segmented.sendAction(segmented.action, to: segmented.target)
+        #expect(owner.compatibilitySummary().mode == .compatible)
+        owner.applyPreferences(.init(mode: .normal, screenshotMode: .compatible))
+        #expect(segmented.isHiddenOrHasHiddenAncestor && !popup.isHiddenOrHasHiddenAncestor)
+        #expect(popup.indexOfSelectedItem == 1 && !owner.images.isPreviewPresented)
+    }
+    @Test func legacyReviewAndLanguageDispatchOnlyExplicitChoices() {
+        _ = NSApplication.shared
+        let pane = SpeechPane()
+        var languageChanges = 0, selected = ""
+        pane.languageAction = { languageChanges += 1 }
+        pane.reviewSelectionAction = { selected = $0 ?? "" }
+        pane.setSharingMode(.legacy); pane.showSourceSettings()
+        pane.languageSegments.selectedSegment = 1
+        _ = pane.languageSegments.sendAction(pane.languageSegments.action, to: pane.languageSegments.target)
+        #expect(pane.language.indexOfSelectedItem == 1 && languageChanges == 1)
+        pane.setReviewItems(["retained"], selected: nil); pane.setTranscript("Synthetic")
+        pane.toggleTranscript(); pane.reviewButton.performClick(nil)
+        #expect(pane.reviewSelection.isHidden && !pane.choices.isHidden)
+        pane.choices.choose?(1)
+        #expect(selected == "retained" && pane.choices.isHidden)
+        pane.reviewButton.performClick(nil); pane.setSharingMode(.normal)
+        #expect(pane.choices.isHidden && pane.language.indexOfSelectedItem == 1)
     }
     @Test func editedRetainedTranscriptAppendsOnceWithoutLosingDraftOrImage() async throws {
         let owner = try await fixture(); defer { cleanup(owner) }

@@ -137,6 +137,7 @@ import CaptureCore
         hiddenWindows = ChatInteraction.pendingRestore(previous: hiddenWindows,
             visible: ([main!] + popups).filter { $0.window?.isVisible == true })
         for controller in hiddenWindows {
+            controller.speechPane.closeChoices()
             controller.cancelPendingFocus()
             controller.cancelScreenshot()
             controller.window?.attachedSheet?.orderOut(nil)

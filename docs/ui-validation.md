@@ -1,5 +1,7 @@
 # Packaged application UI validation
 
+Build 20 adds a compact-window test that opens the native Normal source menu as a positive control, then selects and cancels from the Legacy table. It checks the selected source, native menu-tracking count, recording phase, unchanged draft and zero sends. A passing run contains all 15 UI cases in each round.
+
 This suite launches the **actual `.app` built by `scripts/build.sh`** with Apple's `XCUIApplication(url:)`. The separate Xcode project compiles only the UI test runner, not a second application. XCTest drives native controls, keyboard input, crop drags and WebKit upload callbacks. A successful build alone is not a UI result.
 
 ## Run on another Mac

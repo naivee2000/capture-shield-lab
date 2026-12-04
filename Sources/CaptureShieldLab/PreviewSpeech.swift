@@ -4,12 +4,9 @@ import CaptureCore
 /// Only constructed by the offline preview. Never reads applications/audio or downloads models.
 @MainActor final class PreviewAudioCapture: AudioCaptureProviding {
     var failed: ((Int) -> Void)?
-    private let twoSources: Bool
-    init(twoSources: Bool = false) { self.twoSources = twoSources }
     func sources() async throws -> [AudioSource] {
-        var sources = [AudioSource(bundleID: "synthetic.offline.audio", name: "Synthetic audio (no capture)", pid: -1)]
-        if twoSources { sources.append(.init(bundleID: "synthetic.second", name: "Second synthetic source", pid: -2)) }
-        return sources
+        [AudioSource(bundleID: "synthetic.offline.audio", name: "Synthetic audio (no capture)", pid: -1),
+         AudioSource(bundleID: "synthetic.second", name: "Second synthetic source", pid: -2)]
     }
     func start(source: AudioSource) async throws { try Task.checkCancellation() }
     func stop() async -> AudioCaptureStop { .init(samples: [Float](repeating: 0.2, count: 1600), terminationConfirmed: true, failure: nil) }

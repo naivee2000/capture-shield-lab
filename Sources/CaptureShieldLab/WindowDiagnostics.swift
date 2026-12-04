@@ -9,6 +9,8 @@ import AppKit
     private var ownedWindows: () -> [NSWindow] = { [] }
     private var transitions: [[String: Any]] = []
     private var imageKeys: [[String: Any]] = []
+    private var menuTrackingStarts = 0
+    @objc private func menuStarted(_ notification: Notification) { menuTrackingStarts += 1 }
     func noteImageKey(_ event: NSEvent, phase: String, action: String, marked: Bool, modal: Bool, preview: Bool) {
         guard metadataURL != nil else { return }
         imageKeys.append(["type":event.type.rawValue,"hardwareKey":event.keyCode,"flags":event.modifierFlags.rawValue,
@@ -27,6 +29,8 @@ import AppKit
            let path = ProcessInfo.processInfo.environment["CAPTURESHIELD_UI_METADATA"], path.hasPrefix("/") {
             metadataURL = URL(fileURLWithPath: path)
             Self.activeTest = self
+            NotificationCenter.default.addObserver(self, selector: #selector(menuStarted(_:)),
+                                                   name: NSMenu.didBeginTrackingNotification, object: nil)
         }
         guard metadataURL != nil || ProcessInfo.processInfo.environment["CAPTURESHIELD_WINDOW_DIAGNOSTICS"] == "1" else { return }
         self.ownedWindows = ownedWindows
@@ -79,6 +83,7 @@ import AppKit
                                       "processID": ProcessInfo.processInfo.processIdentifier]
         if metadataURL != nil {
             testRecord["active"] = NSApp.isActive
+            testRecord["menuTrackingStarts"] = menuTrackingStarts
             testRecord["frontmostPID"] = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1
             testRecord["sampleUptime"] = ProcessInfo.processInfo.systemUptime
             testRecord["transitions"] = transitions
@@ -101,6 +106,7 @@ import AppKit
         return view.subviews.lazy.compactMap(webView).first
     }
     func stop() {
+        NotificationCenter.default.removeObserver(self, name: NSMenu.didBeginTrackingNotification, object: nil)
         timer?.invalidate(); timer = nil; ownedWindows = { [] }
         if Self.activeTest === self { Self.activeTest = nil }
     }
