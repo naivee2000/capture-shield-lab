@@ -40,7 +40,7 @@ import Testing
     @Test func offlineSpeechDoesNotUseSystemCaptureOrModels() async throws {
         let capture = PreviewAudioCapture()
         let sources = try await capture.sources()
-        #expect(sources.map(\.bundleID) == ["synthetic.offline.audio", "synthetic.second"])
+        #expect(sources.count == 8 && sources.contains { $0.bundleID == "synthetic.unlisted" })
         #expect(sources.allSatisfy { $0.pid < 0 })
         try await capture.start(source: sources[0])
         let samples = await capture.stop()

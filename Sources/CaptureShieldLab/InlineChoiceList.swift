@@ -17,6 +17,8 @@ import AppKit
     }
     private let table = ChoiceTable()
     private var titles: [String] = []
+    var favorite: ((Int) -> Bool)?
+    var toggleFavorite: ((Int) -> Void)?
     var choose: ((Int) -> Void)?
     var cancelChoice: (() -> Void)?
     private(set) var listHeight: CGFloat = 0
@@ -40,7 +42,7 @@ import AppKit
         height.isActive = true; isHidden = true
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-    func display(_ options: [String], selected: Int, label: String) {
+    func display(_ options: [String], selected: Int, label: String, takeFocus: Bool = true) {
         titles = options; table.reloadData()
         table.setAccessibilityLabel(label)
         listHeight = CGFloat(min(4, options.count)) * (table.rowHeight + table.intercellSpacing.height) + 4
@@ -50,7 +52,7 @@ import AppKit
             table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
             table.scrollRowToVisible(row)
         }
-        window?.makeFirstResponder(table)
+        if takeFocus { window?.makeFirstResponder(table) }
     }
     func dismiss() {
         isHidden = true; titles = []; table.reloadData()
@@ -62,12 +64,29 @@ import AppKit
         let label = NSTextField(labelWithString: titles[row])
         label.lineBreakMode = .byTruncatingMiddle
         label.allowsExpansionToolTips = false
-        return label
+        guard let favorite else { return label }
+        let pinned = favorite(row)
+        let star = NSButton(title: pinned ? "★" : "☆", target: self, action: #selector(starClicked(_:)))
+        star.bezelStyle = .inline; star.tag = row
+        star.setAccessibilityLabel((pinned ? "Remove favorite " : "Favorite ") + titles[row])
+        star.setAccessibilityIdentifier("source-star-\(row)")
+        return NSStackView(views: [star, label])
     }
     @objc private func clicked() {
         if titles.indices.contains(table.clickedRow) { choose?(table.clickedRow) }
     }
-    private func confirmHighlight() {
+    @objc private func starClicked(_ sender: NSButton) {
+        guard titles.indices.contains(sender.tag) else { return }
+        toggleFavorite?(sender.tag)
+    }
+    func step(_ delta: Int) {
+        guard !titles.isEmpty else { return }
+        let row = max(0, min(titles.count - 1, table.selectedRow + delta))
+        table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        table.scrollRowToVisible(row)
+    }
+    var highlight: Int { table.selectedRow }
+    func confirmHighlight() {
         if titles.indices.contains(table.selectedRow) { choose?(table.selectedRow) }
     }
 }

@@ -17,6 +17,7 @@ struct AudioSource: Equatable, Sendable {
     let bundleID: String
     let name: String
     let pid: pid_t
+    var outputActive = false
 }
 
 /// Converter callbacks may be annotated Sendable even when used synchronously.
@@ -98,9 +99,12 @@ final class AudioSampleSink: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
         try Task.checkCancellation()
         try ScreenCaptureAuthorization.ensure(defaults: defaults, permission: permission)
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-        return content.applications.filter { $0.processID != ProcessInfo.processInfo.processIdentifier && !$0.bundleIdentifier.isEmpty }
+        let sources = content.applications.filter { $0.processID != ProcessInfo.processInfo.processIdentifier && !$0.bundleIdentifier.isEmpty }
             .map { AudioSource(bundleID: $0.bundleIdentifier, name: $0.applicationName, pid: $0.processID) }
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        let active = AudioOutputActivity.activeSources(in: sources)
+        return sources.map { source in
+            var entry = source; entry.outputActive = active.contains(source.pid); return entry
+        }
     }
     static func configuration() -> SCStreamConfiguration {
         let config = SCStreamConfiguration()

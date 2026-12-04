@@ -502,7 +502,7 @@ import XCTest
         click("legacy-more")
         let list = app.tables["speech-inline-options"].firstMatch
         source.click()
-        wait("Two in-window source rows") { list.isHittable && list.descendants(matching: .tableRow).count == 2 }
+        wait("Six recommended source rows") { list.isHittable && list.descendants(matching: .tableRow).count == 6 }
         app.typeKey(XCUIKeyboardKey.downArrow, modifierFlags: [])
         app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
         wait("Escape keeps the previous source") {
@@ -539,6 +539,39 @@ import XCTest
         }
         mainUI.radioButtons["Normal"].click()
         wait("Normal restored the same selection") { normal.isHittable && normal.value as? String == "Second synthetic source" }
+    }
+
+    func testSourceSearchAndFavoriteSurviveRestart() throws {
+        click("toolbar-transcript")
+        wait("Restored fixture source") { self.mainWindow()["speechSourceSelected"] as? Bool == true }
+        click("speech-settings")
+        mainUI.radioButtons["Legacy"].click()
+        let source = app.buttons["speech-inline-source"].firstMatch
+        source.click()
+        click("speech-all-apps")
+        let search = app.textViews["speech-source-search"].firstMatch
+        XCTAssertTrue(search.isHittable)
+        search.click(); search.typeText("Unlisted")
+        let star = app.buttons["source-star-0"].firstMatch
+        wait("Search isolates the unlisted app") { star.isHittable && star.label.contains("Unlisted") }
+        star.click()
+        wait("In-place favorite is set") { star.label.contains("Remove favorite") }
+        XCTAssertEqual(source.value as? String, "Synthetic audio (no capture)")
+        click("speech-all-apps")
+        source.click()
+        let table = app.tables["speech-inline-options"].firstMatch
+        wait("Favorite joined the short list") { table.staticTexts.containing(NSPredicate(format: "value CONTAINS %@", "Unlisted")).count > 0 }
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+        relaunch()
+        click("toolbar-transcript")
+        wait("Restored current source after restart") { self.mainWindow()["speechSourceSelected"] as? Bool == true }
+        click("speech-settings")
+        source.click()
+        wait("Favorite survived restart") { table.isHittable && table.staticTexts.containing(NSPredicate(format: "value CONTAINS %@", "Unlisted")).count > 0 }
+        app.typeKey(XCUIKeyboardKey.downArrow, modifierFlags: [])
+        app.typeKey("\r", modifierFlags: [])
+        wait("Explicit choice selected favorite") { (source.value as? String)?.contains("Unlisted") == true }
+        waitText("Images: 0 · Sends: 0")
     }
 
     func testSpeechUIAppendCancelAndPreserveImage() throws {

@@ -6,7 +6,13 @@ import CaptureCore
     var failed: ((Int) -> Void)?
     func sources() async throws -> [AudioSource] {
         [AudioSource(bundleID: "synthetic.offline.audio", name: "Synthetic audio (no capture)", pid: -1),
-         AudioSource(bundleID: "synthetic.second", name: "Second synthetic source", pid: -2)]
+         AudioSource(bundleID: "synthetic.second", name: "Second synthetic source", pid: -2, outputActive: true),
+         AudioSource(bundleID: "synthetic.unlisted", name: "Unlisted 电话", pid: -3),
+         AudioSource(bundleID: "com.microsoft.teams2", name: "Fixture Teams", pid: -4),
+         AudioSource(bundleID: "us.zoom.xos", name: "Fixture Zoom", pid: -5),
+         AudioSource(bundleID: "com.google.Chrome", name: "Fixture Chrome", pid: -6),
+         AudioSource(bundleID: "com.apple.Safari", name: "Fixture Safari", pid: -7),
+         AudioSource(bundleID: "com.electron.lark", name: "Fixture Lark", pid: -8)]
     }
     func start(source: AudioSource) async throws { try Task.checkCancellation() }
     func stop() async -> AudioCaptureStop { .init(samples: [Float](repeating: 0.2, count: 1600), terminationConfirmed: true, failure: nil) }

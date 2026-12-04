@@ -87,6 +87,16 @@ struct SpeechDeadlines {
         pane?.language.selectItem(at: TranscriptionLanguage.allCases.firstIndex(of: saved) ?? 0)
         pane?.recordAction = { [weak self] in self?.toggle() }
         pane?.prepareAction = { [weak self] in self?.prepareLanguage() }
+        pane?.setFavorites(defaults.stringArray(forKey: "SpeechSourceFavorites") ?? [])
+        pane?.savedSourceBundle = defaults.string(forKey: "SpeechSourceBundleID")
+        pane?.persistFavorites = { [weak self] ids in self?.defaults.set(ids, forKey: "SpeechSourceFavorites") }
+        pane?.readSources = { [weak self] in
+            guard let self, self.idle else { throw CancellationError() }
+            let sources = try await self.capture.sources()
+            try Task.checkCancellation()
+            self.sources = sources
+            return sources
+        }
         pane?.refreshAction = { [weak self] in self?.refreshSources() }
         pane?.addAction = { [weak self] in self?.insert(manual: true, context: nil) }
         pane?.discardAction = { [weak self] in
@@ -113,7 +123,14 @@ struct SpeechDeadlines {
         let observer = center.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { [weak self] note in
             let pid = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
             Task { @MainActor in
-                guard let self, pid == self.session?.source?.pid else { return }
+                guard let self, let pid else { return }
+                if self.pane?.selectedAudioSource?.pid == pid {
+                    self.sources.removeAll { $0.pid == pid }
+                    self.pane?.setSources(self.sources, savedBundle: self.defaults.string(forKey: "SpeechSourceBundleID"))
+                    self.render()
+                    self.report(SpeechFailure(stage: .source, code: 2, message: "The selected audio application exited. Select a source before recording."))
+                }
+                guard pid == self.session?.source?.pid else { return }
                 self.interrupt(SpeechFailure(stage: .source, code: 2, message: "The audio source exited. Review any recovered text before adding it."))
             }
         }
@@ -224,7 +241,7 @@ struct SpeechDeadlines {
     }
     private func start() {
         guard let source = pane?.selectedAudioSource else {
-            pane?.showSourceSettings()
+            pane?.requestMissingSource()
             message("Select the meeting application, then press Record.")
             return
         }

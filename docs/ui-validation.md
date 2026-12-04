@@ -1,6 +1,6 @@
 # Packaged application UI validation
 
-Build 20 adds a compact-window test that opens the native Normal source menu as a positive control, then selects and cancels from the Legacy table. It checks direct access to the Legacy controls, the in-window More commands, selected source, native menu-tracking count, recording phase, unchanged draft and zero sends. A passing run contains all 15 UI cases in each round.
+Build 21 adds packaged source search, local favorites and persistence after restart. The current suite requires all 16 cases in each of three rounds. Build 20 added a compact-window test that opens the native Normal source menu as a positive control, then selects and cancels from the Legacy table. It checks direct access to the Legacy controls, the in-window More commands, selected source, native menu-tracking count, recording phase, unchanged draft and zero sends. Its suite contained 15 UI cases per round.
 
 This suite launches the **actual `.app` built by `scripts/build.sh`** with Apple's `XCUIApplication(url:)`. The separate Xcode project compiles only the UI test runner, not a second application. XCTest drives native controls, keyboard input, crop drags and WebKit upload callbacks. A successful build alone is not a UI result.
 
@@ -29,7 +29,7 @@ On APFS, generated apps, Swift build files and DerivedData go under the run's ig
 
 ## Checks and verdicts
 
-The default run performs **three sequential rounds**, each bounded to twenty minutes, without parallel UI execution or failure retries. Fourteen test cases cover:
+The default run performs **three sequential rounds**, each bounded to twenty minutes, without parallel UI execution or failure retries. The test cases cover:
 
 - Packaged process launch, editable WebKit input, quit and restart, and confirmed local login reset using the nonpersistent preview store.
 - Normal/Legacy sharing attributes, whole-window/content alpha, background alpha, Dock activation policy, 70/90/140% zoom, popup inheritance, dialogs and draft preservation.

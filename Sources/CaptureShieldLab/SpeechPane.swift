@@ -3,7 +3,7 @@ import CaptureCore
 
 @MainActor final class SpeechPane: NSView, NSTextViewDelegate {
     static let compactHeight: CGFloat = 36
-    let source = NSPopUpButton()
+    let source = AudioSourcePopUp()
     let language = NSPopUpButton()
     let status = NSTextField(wrappingLabelWithString: "Choose an audio source. Browser audio may include other tabs. Microphone is off.")
     let result = ContextTextView()
@@ -18,7 +18,17 @@ import CaptureCore
     let reviewButton = NSButton(title: "Pending text", target: nil, action: nil)
     let languageSegments = NSSegmentedControl(labels: TranscriptionLanguage.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
     let choices = InlineChoiceList()
-    private enum Choice { case source, review }
+    private enum Choice { case source, all, review }
+    private(set) var catalog = AudioSourceCatalog()
+    private(set) var selectedAudioSource: AudioSource?
+    private var visibleSources: [AudioSource] = []
+    private var favorites: [String] = []
+    private let allApps = NSButton(title: "All apps…", target: nil, action: nil)
+    private let search = AudioSourceSearch()
+    private let searchRow = NSStackView()
+    var persistFavorites: (([String]) -> Void)?
+    var readSources: (() async throws -> [AudioSource])?
+    private var opening: Task<Void, Never>?
     private var openChoice: Choice?
     private var legacy = false
     private var loadedSources = false
@@ -59,7 +69,27 @@ import CaptureCore
         source.setAccessibilityLabel("Audio source application"); language.setAccessibilityLabel("Transcription language")
         source.widthAnchor.constraint(lessThanOrEqualToConstant: 190).isActive = true
         source.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        source.target = self; source.action = #selector(sourceSelected)
+        (source.cell as? NSPopUpButtonCell)?.usesItemFromMenu = false
+        source.openPicker = { [weak self] in self?.requestPicker() }
+        allApps.target = self; allApps.action = #selector(allClicked)
+        allApps.controlSize = .small; allApps.setAccessibilityIdentifier("speech-all-apps")
+        search.frame = NSRect(x: 0, y: 0, width: 180, height: 22)
+        search.minSize = NSSize(width: 0, height: 22)
+        search.textContainerInset = NSSize(width: 2, height: 2)
+        search.isRichText = false; search.importsGraphics = false
+        search.isAutomaticSpellingCorrectionEnabled = false; search.isAutomaticTextReplacementEnabled = false
+        search.isAutomaticTextCompletionEnabled = false; search.isContinuousSpellCheckingEnabled = false
+        search.font = .systemFont(ofSize: 13); search.delegate = self
+        search.setAccessibilityLabel("Search audio applications"); search.setAccessibilityIdentifier("speech-source-search")
+        search.moveHighlight = { [weak self] in self?.choices.step($0) }
+        search.confirm = { [weak self] in self?.choices.confirmHighlight() }
+        search.cancelSearch = { [weak self] in self?.closeChoices(restoreFocus: true) }
+        let searchScroll = NSScrollView()
+        searchScroll.documentView = search; searchScroll.borderType = .bezelBorder
+        search.autoresizingMask = [.width]; search.textContainer?.widthTracksTextView = true
+        searchScroll.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        searchRow.addArrangedSubview(NSTextField(labelWithString: "Search")); searchRow.addArrangedSubview(searchScroll)
+        searchRow.isHidden = true; allApps.isHidden = true
         language.target = self; language.action = #selector(languageSelected)
         languageState.font = .systemFont(ofSize: 11)
         languageState.lineBreakMode = .byTruncatingTail
@@ -120,12 +150,13 @@ import CaptureCore
         reviewSelection.target = self; reviewSelection.action = #selector(reviewSelectionChanged)
         resultButtons = NSStackView(views: [reviewSelection, reviewButton, add]); resultButtons.spacing = 8
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 4
-        [row, settingsRow!, status, scroll, resultButtons!, result.actions, choices].forEach { stack.addArrangedSubview($0) }
+        [row, settingsRow!, status, scroll, resultButtons!, result.actions, searchRow, choices, allApps].forEach { stack.addArrangedSubview($0) }
         result.actionsChanged = { [weak self] in self?.refreshLayout() }
         stack.translatesAutoresizingMaskIntoConstraints = false; addSubview(stack)
         NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8), stack.topAnchor.constraint(equalTo: topAnchor, constant: 4),
             row.widthAnchor.constraint(equalTo: stack.widthAnchor), status.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            searchRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
             choices.widthAnchor.constraint(equalTo: stack.widthAnchor),
             settingsRow.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor), scroll.widthAnchor.constraint(equalTo: stack.widthAnchor)])
         editorHeight = scroll.heightAnchor.constraint(equalToConstant: 96); editorHeight.isActive = true
@@ -180,6 +211,10 @@ import CaptureCore
         refreshLayout()
     }
     func textDidChange(_ notification: Notification) {
+        if notification.object as? NSTextView === search {
+            if openChoice == .all { displaySources(takeFocus: false) }
+            return
+        }
         guard result.isEditable else { return }
         editAction?(result.string)
     }
@@ -201,16 +236,20 @@ import CaptureCore
         if !transcriptExpanded { result.dismissActions() }
         source.isHidden = legacy; language.isHidden = legacy
         sourceButton.isHidden = !legacy; languageSegments.isHidden = !legacy
-        sourceButton.title = source.titleOfSelectedItem ?? "Choose source"
+        sourceButton.title = selectedAudioSource.map(catalog.title) ?? "Choose source"
         sourceButton.setAccessibilityValue(sourceButton.title)
-        sourceButton.isEnabled = source.isEnabled && source.numberOfItems > 0
+        sourceButton.isEnabled = source.isEnabled
         languageSegments.selectedSegment = language.indexOfSelectedItem
         languageSegments.isEnabled = language.isEnabled
         reviewSelection.isHidden = legacy || reviewSelection.numberOfItems < 2
         reviewButton.isHidden = !legacy || reviewSelection.numberOfItems < 2
         reviewButton.title = reviewSelection.titleOfSelectedItem ?? "Pending text"
         settings.toolTip = settingsExpanded ? "Close audio settings" : "Audio source, language and preparation"
-        let next = Self.compactHeight + (settingsExpanded ? 32 : 0) + (detailsExpanded ? 56 : 0)
+        searchRow.isHidden = openChoice != .all
+        allApps.isHidden = openChoice != .all && openChoice != .source
+        allApps.title = openChoice == .all ? "Done" : "All apps…"
+        let pickerExtras: CGFloat = (allApps.isHidden ? 0 : 26) + (searchRow.isHidden ? 0 : 28)
+        let next = Self.compactHeight + pickerExtras + (settingsExpanded ? 32 : 0) + (detailsExpanded ? 56 : 0)
             + (transcriptExpanded ? editorHeight.constant + 32 : 0) + (openChoice == nil ? 0 : choices.listHeight + 4)
             + (result.actions.isHidden ? 0 : 28)
         if preferredHeight != next { preferredHeight = next; heightChanged?() }
@@ -225,30 +264,93 @@ import CaptureCore
         refreshLayout()
     }
     func closeChoices(restoreFocus: Bool = false) {
+        opening?.cancel(); opening = nil
         guard let previous = openChoice else { return }
-        openChoice = nil; choices.dismiss(); refreshLayout()
-        if restoreFocus { window?.makeFirstResponder(previous == .source ? sourceButton : reviewButton) }
+        openChoice = nil; visibleSources = []; choices.favorite = nil; choices.toggleFavorite = nil
+        choices.dismiss(); refreshLayout()
+        if restoreFocus { window?.makeFirstResponder(previous == .review ? reviewButton : (legacy ? sourceButton as NSView : source as NSView)) }
     }
     func dismissTransientControls() { closeChoices(); result.dismissActions() }
-    private func show(_ choice: Choice) {
-        guard legacy else { return }
-        if openChoice == choice { closeChoices(restoreFocus: true); return }
-        let control = choice == .source ? source : reviewSelection
-        guard control.isEnabled, control.numberOfItems > 0 else { return }
-        result.dismissActions()
-        openChoice = choice
-        choices.display(control.itemTitles, selected: control.indexOfSelectedItem,
-                        label: choice == .source ? "Audio sources" : "Transcript segments")
+    @objc private func showReviews() {
+        if openChoice == .review { closeChoices(restoreFocus: true); return }
+        guard legacy, reviewSelection.isEnabled else { return }
+        closeChoices(); result.dismissActions(); openChoice = .review
+        choices.display(reviewSelection.itemTitles, selected: reviewSelection.indexOfSelectedItem, label: "Transcript segments")
         refreshLayout()
     }
-    @objc private func showSources() { show(.source) }
-    @objc private func showReviews() { show(.review) }
+    @objc private func showSources() { requestPicker() }
+    func requestPicker(inline: Bool = false) {
+        if openChoice == .source || openChoice == .all || opening != nil { closeChoices(restoreFocus: true); return }
+        loadPicker(inline: inline)
+    }
+    func requestMissingSource() {
+        showSourceSettings()
+        if openChoice == nil && opening == nil { requestPicker(inline: true) }
+    }
+    private func loadPicker(inline: Bool, all: Bool = false) {
+        guard source.isEnabled else { return }
+        closeChoices(); result.dismissActions()
+        guard let readSources else { presentPicker(inline: inline, all: all); return }
+        opening = Task { [weak self] in
+            do {
+                let fresh = try await readSources()
+                guard !Task.isCancelled, let self, self.settingsExpanded, self.source.isEnabled else { return }
+                self.opening = nil
+                self.setSources(fresh, savedBundle: self.savedSourceBundle)
+                self.presentPicker(inline: inline, all: all)
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                self.opening = nil
+                self.showMessage(error.localizedDescription, error: true)
+                self.detailsExpanded = true; self.refreshLayout()
+            }
+        }
+    }
+    private func presentPicker(inline: Bool, all: Bool) {
+        if legacy || inline || all {
+            openChoice = all ? .all : .source
+            displaySources()
+            if all { window?.makeFirstResponder(search) }
+        } else if source.window?.isVisible == true {
+            rebuildMenu()
+            source.menu?.popUp(positioning: source.selectedItem, at: NSPoint(x: 0, y: source.bounds.height), in: source)
+        }
+    }
+    private func displaySources(takeFocus: Bool = true, highlight: Int? = nil) {
+        let all = openChoice == .all
+        visibleSources = all ? catalog.search(search.string) : catalog.shortlist(selected: selectedAudioSource, favorites: favorites)
+        choices.favorite = all ? { [weak self] in self?.isFavorite(row: $0) == true } : nil
+        choices.toggleFavorite = { [weak self] in self?.toggleFavorite(row: $0) }
+        let titles = visibleSources.map { app in
+            let detail = catalog.detail(app, selected: selectedAudioSource, favorites: favorites)
+            return catalog.title(app) + (detail.isEmpty ? "" : "   ·   " + detail)
+        }
+        let selected = highlight ?? visibleSources.firstIndex { $0.sameInstance(as: selectedAudioSource) } ?? 0
+        choices.display(titles, selected: selected, label: all ? "All audio applications" : "Audio sources", takeFocus: takeFocus)
+        refreshLayout()
+    }
+    private func isFavorite(row: Int) -> Bool {
+        visibleSources.indices.contains(row) && favorites.contains(visibleSources[row].bundleID)
+    }
+    private func toggleFavorite(row: Int) {
+        guard openChoice == .all, visibleSources.indices.contains(row) else { return }
+        let id = visibleSources[row].bundleID
+        if favorites.contains(id) { favorites.removeAll { $0 == id } } else { favorites.append(id) }
+        persistFavorites?(favorites)
+        displaySources(takeFocus: false, highlight: row)
+    }
+    @objc private func allClicked() {
+        if openChoice == .all { closeChoices(restoreFocus: true); return }
+        search.string = ""; presentPicker(inline: true, all: true)
+    }
     private func commitChoice(_ index: Int) {
         guard let choice = openChoice else { return }
-        let control = choice == .source ? source : reviewSelection
-        guard control.itemArray.indices.contains(index), control.isEnabled else { closeChoices(); return }
-        control.selectItem(at: index); closeChoices(restoreFocus: true)
-        if choice == .source { sourceSelected() } else { reviewSelectionChanged() }
+        if choice == .review {
+            guard reviewSelection.itemArray.indices.contains(index) else { return }
+            reviewSelection.selectItem(at: index); closeChoices(restoreFocus: true); reviewSelectionChanged()
+        } else if visibleSources.indices.contains(index) {
+            selectSource(visibleSources[index]); closeChoices(restoreFocus: true)
+        }
     }
     @objc private func selectSegment() {
         closeChoices()
@@ -284,33 +386,57 @@ import CaptureCore
         reviewSelection.selectItem(at: selected.flatMap { identifiers.firstIndex(of: $0).map { $0 + 1 } } ?? 0)
     }
     @objc private func reviewSelectionChanged() { reviewSelectionAction?(reviewSelection.selectedItem?.representedObject as? String) }
-    var selectedAudioSource: AudioSource? { source.selectedItem?.representedObject as? AudioSource }
+    var savedSourceBundle: String?
+    func setFavorites(_ ids: [String]) { favorites = ids }
+    func selectSource(_ app: AudioSource) {
+        guard source.isEnabled, let chosen = catalog.apps.first(where: { $0.sameInstance(as: app) }) else { return }
+        selectedAudioSource = chosen; savedSourceBundle = chosen.bundleID
+        rebuildMenu(); refreshLayout(); sourceAction?()
+    }
     func setSources(_ sources: [AudioSource], savedBundle: String?) {
-        if openChoice == .source { closeChoices() }
-        let prior = selectedAudioSource
-        let counts = Dictionary(grouping: sources, by: \.name).mapValues(\.count)
-        let menu = NSMenu()
-        for audio in sources {
-            let title = audio.name + ((counts[audio.name] ?? 0) > 1 ? " (PID \(audio.pid))" : "")
-            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-            item.representedObject = audio; menu.addItem(item)
-        }
-        source.menu = menu
-        let matches = menu.items.filter { ($0.representedObject as? AudioSource)?.bundleID == savedBundle }
-        if let prior {
-            source.select(menu.items.first { ($0.representedObject as? AudioSource).map { $0.bundleID == prior.bundleID && $0.pid == prior.pid } == true })
-        } else {
-            source.select(!loadedSources && matches.count == 1 ? matches[0] : nil)
+        closeChoices(); savedSourceBundle = savedBundle
+        catalog = AudioSourceCatalog(sources)
+        if let previous = selectedAudioSource {
+            selectedAudioSource = catalog.apps.first { $0.sameInstance(as: previous) }
+        } else if !loadedSources {
+            let matches = catalog.apps.filter { $0.bundleID == savedBundle }
+            selectedAudioSource = matches.count == 1 ? matches.first : nil
         }
         loadedSources = true
-        refreshLayout()
+        rebuildMenu(); refreshLayout()
+    }
+    private func rebuildMenu() {
+        let menu = NSMenu()
+        for app in catalog.shortlist(selected: selectedAudioSource, favorites: favorites) {
+            let detail = catalog.detail(app, selected: selectedAudioSource, favorites: favorites)
+            let title = catalog.title(app) + (detail == "Selected" || detail.isEmpty ? "" : "   ·   " + detail)
+            let item = NSMenuItem(title: title, action: #selector(nativeSelected(_:)), keyEquivalent: "")
+            item.target = self; item.representedObject = app; menu.addItem(item)
+        }
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
+        let all = menu.addItem(withTitle: "All apps…", action: #selector(allClicked), keyEquivalent: "")
+        all.target = self
+        let reload = menu.addItem(withTitle: "Refresh", action: #selector(refreshNative), keyEquivalent: "")
+        reload.target = self
+        source.menu = menu
+        source.select(menu.items.first { ($0.representedObject as? AudioSource)?.sameInstance(as: selectedAudioSource) == true })
+        (source.cell as? NSPopUpButtonCell)?.title = selectedAudioSource.map(catalog.title) ?? "Choose source"
+        source.setAccessibilityValue(selectedAudioSource.map(catalog.title) ?? "Choose source")
+    }
+    @objc private func nativeSelected(_ sender: NSMenuItem) {
+        if let app = sender.representedObject as? AudioSource { selectSource(app) }
+    }
+    @objc private func refreshNative() {
+        Task { @MainActor [weak self] in self?.loadPicker(inline: false) }
     }
     @objc private func recordClicked() { recordAction?() }
     @objc private func prepareClicked() { prepareAction?() }
-    @objc private func refreshClicked() { refreshAction?() }
+    @objc private func refreshClicked() {
+        if openChoice == .source || openChoice == .all { loadPicker(inline: true, all: openChoice == .all) }
+        else { refreshAction?() }
+    }
     @objc private func addClicked() { addAction?() }
     @objc private func discardClicked() { discardAction?() }
-    @objc private func sourceSelected() { sourceAction?() }
     @objc private func languageSelected() { languageAction?() }
     @objc private func closePanel() { closeAction?() }
 }

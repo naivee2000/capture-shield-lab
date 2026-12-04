@@ -147,8 +147,8 @@ import CaptureCore
         let coordinator = SpeechCoordinator(owner: owner, defaults: preferences.defaults, capture: audio, backend: backend, limit: .milliseconds(250))
         defer { coordinator.shutdown() }
         coordinator.refreshSources()
-        try await wait { owner.speechPane.source.numberOfItems == 1 && owner.speechPane.source.isEnabled }
-        owner.speechPane.source.selectItem(at: 0)
+        try await wait { owner.speechPane.catalog.apps.count == 1 && owner.speechPane.source.isEnabled }
+        owner.speechPane.selectSource(owner.speechPane.catalog.apps[0])
         coordinator.toggle(); coordinator.toggle() // preparing ignores repeated starts
         try await wait { audio.stops == 1 && coordinator.phase == .idle }
         #expect(audio.starts == 1)
@@ -162,8 +162,8 @@ import CaptureCore
         let audio = TestAudio(), backend = TestSpeech(); backend.modelMissing = true
         let coordinator = SpeechCoordinator(owner: owner, defaults: preferences.defaults, capture: audio, backend: backend)
         defer { coordinator.shutdown() }
-        coordinator.refreshSources(); try await wait { owner.speechPane.source.numberOfItems == 1 && owner.speechPane.source.isEnabled }
-        owner.speechPane.source.selectItem(at: 0); coordinator.toggle()
+        coordinator.refreshSources(); try await wait { owner.speechPane.catalog.apps.count == 1 && owner.speechPane.source.isEnabled }
+        owner.speechPane.selectSource(owner.speechPane.catalog.apps[0]); coordinator.toggle()
         try await wait { coordinator.phase == .idle && coordinator.lastFailure != nil }
         #expect(audio.starts == 0)
         backend.modelMissing = false; coordinator.toggle()
@@ -192,8 +192,8 @@ import CaptureCore
         let coordinator = SpeechCoordinator(owner: owner, defaults: preferences.defaults, capture: audio, backend: backend)
         defer { coordinator.shutdown() }
         coordinator.refreshSources()
-        try await wait { owner.speechPane.source.numberOfItems == 1 && owner.speechPane.source.isEnabled }
-        owner.speechPane.source.selectItem(at: 0); coordinator.toggle()
+        try await wait { owner.speechPane.catalog.apps.count == 1 && owner.speechPane.source.isEnabled }
+        owner.speechPane.selectSource(owner.speechPane.catalog.apps[0]); coordinator.toggle()
         try await wait { coordinator.phase == .recording }
         audio.failed?(99)
         try await wait { coordinator.phase == .ready }
@@ -209,8 +209,8 @@ import CaptureCore
         let audio = TestAudio(), backend = TestSpeech(); audio.delay = .seconds(1)
         let coordinator = SpeechCoordinator(owner: owner, defaults: preferences.defaults, capture: audio, backend: backend)
         defer { coordinator.shutdown() }
-        coordinator.refreshSources(); try await wait { owner.speechPane.source.numberOfItems == 1 && owner.speechPane.source.isEnabled }
-        owner.speechPane.source.selectItem(at: 0); coordinator.toggle()
+        coordinator.refreshSources(); try await wait { owner.speechPane.catalog.apps.count == 1 && owner.speechPane.source.isEnabled }
+        owner.speechPane.selectSource(owner.speechPane.catalog.apps[0]); coordinator.toggle()
         try await wait { audio.starts == 1 }
         coordinator.cancel()
         try await Task.sleep(for: .milliseconds(150))
@@ -234,9 +234,9 @@ import CaptureCore
         let sources: [AudioSource] = [.init(bundleID: "test.one", name: "Duplicate", pid: 11),
             .init(bundleID: "test.two", name: "Duplicate", pid: 12), .init(bundleID: "test.target", name: "Target", pid: 13)]
         pane.setSources(sources, savedBundle: "test.target")
-        #expect(pane.source.numberOfItems == 3)
+        #expect(pane.catalog.apps.count == 3)
         #expect(pane.selectedAudioSource == sources[2])
-        pane.source.selectItem(at: 1)
+        pane.selectSource(pane.catalog.apps[1])
         #expect(pane.selectedAudioSource?.bundleID == "test.two")
     }
     @Test func sourceRefreshKeepsTheSameProcessAndDismissesStaleRows() {
@@ -246,7 +246,7 @@ import CaptureCore
         let second = AudioSource(bundleID: first.bundleID, name: first.name, pid: 21)
         pane.setSources([first, second], savedBundle: first.bundleID)
         #expect(pane.selectedAudioSource == nil)
-        pane.source.selectItem(at: 1)
+        pane.selectSource(pane.catalog.apps[1])
         pane.setSharingMode(.legacy); pane.showSourceSettings(); pane.sourceButton.performClick(nil)
         #expect(!pane.choices.isHidden)
         pane.setSources([second, first], savedBundle: first.bundleID)
@@ -320,8 +320,8 @@ import CaptureCore
         let coordinator = SpeechCoordinator(owner: owner, defaults: preferences.defaults, capture: audio, backend: backend)
         defer { coordinator.shutdown() }
         coordinator.refreshSources()
-        try await wait { owner.speechPane.source.numberOfItems == 1 && owner.speechPane.source.isEnabled }
-        owner.speechPane.source.selectItem(at: 0); coordinator.toggle()
+        try await wait { owner.speechPane.catalog.apps.count == 1 && owner.speechPane.source.isEnabled }
+        owner.speechPane.selectSource(owner.speechPane.catalog.apps[0]); coordinator.toggle()
         try await wait { coordinator.phase == .recording }
         audio.failed?(99) // interrupted results are retained instead of auto-appended
         try await wait { coordinator.phase == .ready }
@@ -354,8 +354,8 @@ import CaptureCore
 @MainActor @Suite(.serialized) struct SpeechRecoveryTests: SpeechFixtures {
     private func selectSource(_ coordinator: SpeechCoordinator, _ owner: ChatWindow) async throws {
         coordinator.refreshSources()
-        try await wait { owner.speechPane.source.numberOfItems == 1 && owner.speechPane.source.isEnabled }
-        owner.speechPane.source.selectItem(at: 0)
+        try await wait { owner.speechPane.catalog.apps.count == 1 && owner.speechPane.source.isEnabled }
+        owner.speechPane.selectSource(owner.speechPane.catalog.apps[0])
     }
     @Test func tenCompletedRecordingsAppendOnceEachWithoutSending() async throws {
         let owner = try await fixture(); defer { cleanup(owner) }
@@ -603,10 +603,9 @@ extension SpeechRecoveryTests {
         defer { c.shutdown() }
         c.refreshSources(); try await wait { c.phase == .idle }
         c.prepareLanguage(); try await wait { c.diagnostic.contains("capability: ready") }
-        let source = owner.speechPane.source
+        let pane = owner.speechPane
         for index in [1, 0] {
-            source.selectItem(at: index)
-            _ = source.sendAction(source.action, to: source.target)
+            pane.selectSource(pane.catalog.apps[index])
             #expect(c.diagnostic.contains("capability: ready"))
         }
         #expect(audio.starts == 0)
