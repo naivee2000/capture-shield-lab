@@ -80,6 +80,7 @@ import XCTest
         wait("Legacy retains background-only alpha") { self.mainWindow()["sharing"] as? Int == 0 }
         XCTAssertEqual(mainWindow()["alpha"] as? Double, 1)
         XCTAssertEqual(mainWindow()["backgroundAlpha"] as? Double ?? 0, 0.8, accuracy: 0.01)
+        click("legacy-more")
         let compatibility = mainUI.buttons["Compatibility"].firstMatch
         XCTAssertTrue(compatibility.isHittable); compatibility.click()
         let check = app.buttons["check-page-compatibility"].firstMatch
