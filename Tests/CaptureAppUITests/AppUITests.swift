@@ -148,6 +148,10 @@ import XCTest
     }
     private func click(_ id: String) {
         let control = mainUI.descendants(matching: .any).matching(identifier: id).firstMatch
+        if !control.isHittable && id == "toolbar-transcript" {
+            mainUI.toolbars.popUpButtons.firstMatch.click()
+            menuClick("toolbar-menu-transcript"); return
+        }
         if !control.isHittable && id.hasPrefix("zoom-") {
             let overflow = mainUI.toolbars.popUpButtons.firstMatch
             XCTAssertTrue(overflow.exists, "Toolbar overflow must remain accessible")
@@ -489,9 +493,13 @@ import XCTest
         let source = app.buttons["speech-inline-source"].firstMatch
         XCTAssertTrue(source.waitForExistence(timeout: 10))
         let before = try XCTUnwrap(record()["menuTrackingStarts"] as? Int)
+        XCTAssertFalse(mainUI.toolbars.popUpButtons.firstMatch.exists)
+        click("legacy-more")
+        XCTAssertTrue(mainUI.buttons["Paste Image"].isHittable)
+        click("legacy-more")
         let list = app.tables["speech-inline-options"].firstMatch
         source.click()
-        wait("Two in-window source rows") { list.isHittable && list.rows.count == 2 }
+        wait("Two in-window source rows") { list.isHittable && list.descendants(matching: .tableRow).count == 2 }
         app.typeKey(XCUIKeyboardKey.downArrow, modifierFlags: [])
         app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
         wait("Escape keeps the previous source") {
@@ -500,6 +508,9 @@ import XCTest
         source.click()
         wait("List reopens") { list.isHittable }
         app.typeKey(XCUIKeyboardKey.downArrow, modifierFlags: [])
+        wait("Arrow highlights the second source before confirmation") {
+            list.descendants(matching: .tableRow).element(boundBy: 1).isSelected
+        }
         app.typeKey("\r", modifierFlags: [])
         wait("Return confirms highlighted source") {
             !list.isHittable && source.value as? String == "Second synthetic source"

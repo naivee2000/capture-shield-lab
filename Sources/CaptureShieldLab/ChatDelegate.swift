@@ -137,6 +137,7 @@ import CaptureCore
         hiddenWindows = ChatInteraction.pendingRestore(previous: hiddenWindows,
             visible: ([main!] + popups).filter { $0.window?.isVisible == true })
         for controller in hiddenWindows {
+            controller.closeCommands()
             controller.speechPane.closeChoices()
             controller.cancelPendingFocus()
             controller.cancelScreenshot()
@@ -277,7 +278,11 @@ import CaptureCore
         }
         guard main != nil, !clearing, event.window?.isKeyWindow == true,
               let controller = ([main!] + popups).first(where: { $0.window === event.window }) else { return event }
-        if event.type == .keyDown, event.keyCode == 53 { cursor.disable(); return event }
+        if event.type == .keyDown, event.keyCode == 53 {
+            cursor.disable()
+            if controller.cancelCommandFocus() { return nil }
+            return event
+        }
         let responder = event.window?.firstResponder
         var ancestor = responder as? NSView
         var webFocused = false

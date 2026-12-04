@@ -92,6 +92,12 @@ import CaptureCore
     var toggleRecording: (() -> Void)?
     var showTranscription: (() -> Void)?
     private let recordButton = NSButton(title: "Record", target: nil, action: nil)
+    private let transcriptButton = NSButton()
+    private let screenshotButton = NSButton()
+    private let moreButton = NSButton()
+    private let commands = NSStackView()
+    private var webTop: NSLayoutConstraint!
+    private var legacyZoomReset: NSButton?
     private var speechHeight: NSLayoutConstraint!
     private let statusBar = NSView()
     private var statusHeight: NSLayoutConstraint!
@@ -154,9 +160,9 @@ import CaptureCore
 
         webView.allowsBackForwardNavigationGestures = true
         observations = [webView.observe(\.canGoBack, options: [.initial, .new]) { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.back.isEnabled = self?.webView.canGoBack == true }
+            MainActor.assumeIsolated { self?.back.isEnabled = self?.webView.canGoBack == true; self?.updateLegacyCommands() }
         }, webView.observe(\.canGoForward, options: [.initial, .new]) { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.forward.isEnabled = self?.webView.canGoForward == true }
+            MainActor.assumeIsolated { self?.forward.isEnabled = self?.webView.canGoForward == true; self?.updateLegacyCommands() }
         }, webView.observe(\.url, options: [.old, .new]) { [weak self] _, change in
             MainActor.assumeIsolated {
                 if change.oldValue != change.newValue { self?.cancelScreenshot(); self?.images.invalidate() }
@@ -168,6 +174,7 @@ import CaptureCore
     private func buildContent(_ window: NSWindow) {
         let root = NSView(); root.wantsLayer = true
         window.contentView = root
+        buildLegacyCommands(in: root)
         status.font = .systemFont(ofSize: 12); status.maximumNumberOfLines = 1; status.lineBreakMode = .byTruncatingTail
         status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         status.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -186,10 +193,11 @@ import CaptureCore
         trailingContent = [webView, speechPane, statusBar].map { $0.trailingAnchor.constraint(equalTo: root.trailingAnchor) }
         NSLayoutConstraint.activate(trailingContent)
         resizeGrip.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(resizeGrip)
+        webTop = webView.topAnchor.constraint(equalTo: root.topAnchor)
         NSLayoutConstraint.activate([
             resizeGrip.trailingAnchor.constraint(equalTo: root.trailingAnchor), resizeGrip.bottomAnchor.constraint(equalTo: root.bottomAnchor),
             resizeGrip.widthAnchor.constraint(equalToConstant: 22), resizeGrip.heightAnchor.constraint(equalToConstant: 22),
-            webView.topAnchor.constraint(equalTo: root.topAnchor), webView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            webTop, webView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             webView.bottomAnchor.constraint(equalTo: speechPane.topAnchor),
             speechPane.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             speechPane.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
@@ -209,14 +217,41 @@ import CaptureCore
         smaller.setAccessibilityIdentifier("zoom-out"); larger.setAccessibilityIdentifier("zoom-in")
         zoomLabel.setAccessibilityIdentifier("zoom-reset")
         recordButton.setAccessibilityIdentifier("toolbar-record")
-        let toolbar = NSToolbar(identifier: "CaptureShieldChatToolbar")
+        recordButton.target = self; recordButton.action = #selector(recordAudio)
+        for (button, symbol, label, id, action) in [
+            (screenshotButton, "camera", "Screenshot", "toolbar-screenshot", #selector(takeScreenshot)),
+            (transcriptButton, "waveform", "Transcription settings and pending text", "toolbar-transcript", #selector(reviewTranscript)),
+            (moreButton, "ellipsis.circle", "More commands", "legacy-more", #selector(toggleCommands))] {
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+            button.imagePosition = .imageOnly; button.bezelStyle = .texturedRounded
+            button.setAccessibilityLabel(label); button.setAccessibilityIdentifier(id)
+            button.target = self; button.action = action
+        }
+        pinButton.target = self; pinButton.action = #selector(togglePin)
+        pinButton.image = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: "Always on Top")
+        pinButton.imagePosition = .imageOnly; pinButton.setButtonType(.pushOnPushOff)
+        pinButton.setAccessibilityIdentifier("always-on-top")
+        cursorButton.target = self; cursorButton.action = #selector(toggleCursor)
+        cursorButton.image = NSImage(systemSymbolName: "cursorarrow", accessibilityDescription: "Private Cursor")
+        cursorButton.imagePosition = .imageOnly; cursorButton.setAccessibilityLabel("Private Cursor")
+        cursorButton.setAccessibilityIdentifier("private-cursor-toggle"); cursorButton.setButtonType(.pushOnPushOff)
+        installToolbar(preferences.mode, on: window)
+    }
+    private static let legacyToolbar = NSToolbar.Identifier("CaptureShieldLegacyToolbar")
+    private func installToolbar(_ mode: ChatSharingMode, on window: NSWindow) {
+        let id = mode == .legacy ? Self.legacyToolbar : NSToolbar.Identifier("CaptureShieldChatToolbar")
+        guard window.toolbar?.identifier != id else { return }
+        closeCommands()
+        window.toolbar = nil
+        let toolbar = NSToolbar(identifier: id)
         toolbar.delegate = self; toolbar.displayMode = .iconOnly; toolbar.sizeMode = .small
         toolbar.allowsUserCustomization = false
         window.toolbar = toolbar
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(toolbar) }
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.init("navigation"), .init("screenshot"), .init("imagePreview"), .init("record"), .init("transcript"), .flexibleSpace, .init("sharingMode"), .init("pin"), .init("compatibility"), .init("cursor"), .init("zoom"), .init("hide")]
+        if toolbar.identifier == Self.legacyToolbar { return [.init("legacyActions")] }
+        return [.init("navigation"), .init("screenshot"), .init("imagePreview"), .init("record"), .init("transcript"), .flexibleSpace, .init("sharingMode"), .init("pin"), .init("compatibility"), .init("cursor"), .init("zoom"), .init("hide")]
     }
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
@@ -236,13 +271,14 @@ import CaptureCore
         }
         let item = NSToolbarItem(itemIdentifier: identifier)
         switch identifier.rawValue {
+        case "legacyActions":
+            item.label = "Chat controls"
+            item.visibilityPriority = .user
+            item.view = group([screenshotButton, recordButton, transcriptButton, modeControl, pinButton, cursorButton, moreButton])
+            return item
         case "pin":
             item.label = "Always on Top"; item.toolTip = "Keep visible while using other apps"
             item.visibilityPriority = .high
-            pinButton.target = self; pinButton.action = #selector(togglePin)
-            pinButton.image = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: "Always on Top")
-            pinButton.imagePosition = .imageOnly; pinButton.setButtonType(.pushOnPushOff)
-            pinButton.setAccessibilityIdentifier("always-on-top")
             item.view = pinButton
         case "navigation":
             item.label = "Navigation"
@@ -251,7 +287,7 @@ import CaptureCore
             item.view = group([back, forward, home, reload])
         case "screenshot":
             item.label = "Screenshot"; item.toolTip = "Screenshot (\(ChatKeyboard.screenshotLabel))"
-            item.view = NSButton(image: NSImage(systemSymbolName: "camera", accessibilityDescription: "Screenshot")!, target: self, action: #selector(takeScreenshot))
+            item.view = screenshotButton
         case "sharingMode":
             item.label = "Sharing mode"; item.view = modeControl; item.visibilityPriority = .high
             let entry = NSMenuItem(title: "Sharing mode", action: nil, keyEquivalent: "")
@@ -270,15 +306,9 @@ import CaptureCore
             item.view = NSButton(image: NSImage(systemSymbolName: "checkmark.shield", accessibilityDescription: "Compatibility")!, target: self, action: #selector(showCompatibility))
         case "transcript":
             item.label = "Transcription"
-            let button = NSButton(image: NSImage(systemSymbolName: "waveform", accessibilityDescription: "Transcription settings and pending text")!, target: self, action: #selector(reviewTranscript))
-            button.setAccessibilityIdentifier("toolbar-transcript")
-            item.view = button
+            item.view = transcriptButton
         case "cursor":
-            item.label = "Private Cursor"; cursorButton.target = self; cursorButton.action = #selector(toggleCursor)
-            cursorButton.image = NSImage(systemSymbolName: "cursorarrow", accessibilityDescription: "Private Cursor")
-            cursorButton.imagePosition = .imageOnly; cursorButton.setAccessibilityLabel("Private Cursor")
-            cursorButton.setAccessibilityIdentifier("private-cursor-toggle")
-            cursorButton.setButtonType(.pushOnPushOff); item.view = cursorButton
+            item.label = "Private Cursor"; item.view = cursorButton
         case "zoom":
             item.label = "Page size"; item.view = group([smaller, zoomLabel, larger])
             let entry = NSMenuItem(title: "Page size", action: nil, keyEquivalent: "")
@@ -307,12 +337,71 @@ import CaptureCore
         let stack = NSStackView(views: views); stack.spacing = 4; stack.orientation = .horizontal
         return stack
     }
+    private func buildLegacyCommands(in root: NSView) {
+        func row(_ entries: [(String, Selector)]) -> NSStackView {
+            let buttons = entries.map { title, action in
+                let button = NSButton(title: title, target: self, action: action)
+                button.controlSize = .small
+                if action == #selector(resetZoom) { legacyZoomReset = button }
+                return button
+            }
+            let row = NSStackView(views: buttons); row.spacing = 6
+            return row
+        }
+        commands.orientation = .vertical; commands.alignment = .leading; commands.spacing = 4
+        commands.addArrangedSubview(row([("Back", #selector(goBack)), ("Forward", #selector(goForward)),
+            ("Home", #selector(goHome)), ("Reload", #selector(reloadPage)), ("A−", #selector(zoomOut)),
+            ("90%", #selector(resetZoom)), ("A+", #selector(zoomIn)), ("Hide", #selector(hideOrClose))]))
+        var imageActions = [("Paste Image", #selector(pasteImage)), ("Review prepared image", #selector(reviewImage)),
+                            ("Compatibility", #selector(showCompatibility))]
+        if preview { imageActions.append(("Load sample image (offline)", #selector(loadPreviewImage))) }
+        commands.addArrangedSubview(row(imageActions))
+        commands.setAccessibilityIdentifier("legacy-commands")
+        commands.isHidden = true; commands.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(commands)
+        NSLayoutConstraint.activate([commands.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 8),
+            commands.topAnchor.constraint(equalTo: root.topAnchor, constant: 4),
+            commands.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -8)])
+    }
+    @objc private func toggleCommands() {
+        guard preferences.mode == .legacy else { return }
+        if !commands.isHidden { closeCommands(); return }
+        speechPane.closeChoices()
+        commands.isHidden = false; webTop.constant = commands.fittingSize.height + 8
+        updateLegacyCommands()
+    }
+    @discardableResult func closeCommands() -> Bool {
+        guard !commands.isHidden else { return false }
+        commands.isHidden = true; webTop.constant = 0; return true
+    }
+    func cancelCommandFocus() -> Bool {
+        guard !commands.isHidden, let focus = window?.firstResponder as? NSView,
+              focus === moreButton || focus.isDescendant(of: commands) else { return false }
+        closeCommands(); window?.makeFirstResponder(moreButton); return true
+    }
+    private func updateLegacyCommands() {
+        legacyZoomReset?.title = "\(preferences.zoomPercent)%"
+        guard !commands.isHidden else { return }
+        for row in commands.arrangedSubviews.compactMap({ $0 as? NSStackView }) {
+            for button in row.arrangedSubviews.compactMap({ $0 as? NSButton }) {
+                switch button.action {
+                case #selector(goBack): button.isEnabled = webView.canGoBack
+                case #selector(goForward): button.isEnabled = webView.canGoForward
+                case #selector(zoomIn): button.isEnabled = preferences.zoomPercent < 140
+                case #selector(zoomOut): button.isEnabled = preferences.zoomPercent > 70
+                default: break
+                }
+            }
+        }
+    }
     var ownedWindows: [NSWindow] {
         guard let window else { return [] }
         return [window] + (window.attachedSheet.map { [$0] } ?? [])
     }
     func applyPreferences(_ value: ChatPreferences) {
         preferences = value
+        if let window { installToolbar(value.mode, on: window) }
+        updateLegacyCommands()
         speechPane.setSharingMode(value.mode)
         compatibilityPanel?.setSharingMode(value.mode)
         pinButton.state = value.alwaysOnTop ? .on : .off
@@ -461,7 +550,7 @@ import CaptureCore
     }
     func updateRecordButton(recording: Bool, enabled: Bool) { recordButton.title = recording ? "Stop" : "Record"; recordButton.isEnabled = enabled }
     @objc private func recordAudio() { toggleRecording?() }
-    @objc private func reviewTranscript() { showTranscription?() }
+    @objc private func reviewTranscript() { closeCommands(); showTranscription?() }
     func compatibilitySummary() -> CompatibilitySummary {
         CompatibilitySummary(os: ProcessInfo.processInfo.operatingSystemVersion, build: SystemCompatibility.osBuild,
                              mode: preferences.screenshotMode, permissionGranted: screenshots.permissionGranted,
@@ -475,6 +564,7 @@ import CaptureCore
     }
     @objc func showCompatibility() {
         guard let window, window.attachedSheet == nil else { return }
+        closeCommands()
         let panel = CompatibilityPanel(snapshot: { [weak self] in
             self?.compatibilitySummary() ?? CompatibilitySummary(os: ProcessInfo.processInfo.operatingSystemVersion,
                 build: SystemCompatibility.osBuild, mode: .auto, permissionGranted: false)
@@ -558,7 +648,7 @@ import CaptureCore
     }
     @objc private func clearLogin() { askToClear?() }
     func windowShouldClose(_ sender: NSWindow) -> Bool { hideOrClose(); return !isMain }
-    func windowWillMiniaturize(_ notification: Notification) { speechPane.closeChoices() }
+    func windowWillMiniaturize(_ notification: Notification) { closeCommands(); speechPane.closeChoices() }
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { editingUndoManager }
     func windowDidMove(_ notification: Notification) {
         guard notification.object as? NSWindow === window else { return }
