@@ -48,6 +48,15 @@ The automated verifier intentionally aborts if you move/resize the panel during 
 
 ## Meetings: Zoom, Google Meet, Teams
 
+### Build 20 menu and drag checks
+
+Use the same build and a second device for each presenter: Teams desktop, Meet in Chrome, and Zoom desktop. Use a synthetic moving background and choose the entire display. Record OS/build, client versions and the actual sharing setting (including Teams' macOS sharing setting and Zoom's capture mode). The selected audio source and the app presenting the screen are separate variables.
+
+1. On the sender, launch the offline fixture with `bash scripts/dev.sh --chat-preview`. In Normal, open the waveform controls and click the source list. Confirm the remote viewer sees both the window and the open menu. The two synthetic sources support this test without recording.
+2. Switch to Legacy. Open and scroll the source list, cancel with Escape, reopen, and confirm with Return. Try the language segments and repeat at 640 × 480. In More commands, check the image actions and open Compatibility. Right-click the diagnostic text and choose Select All or Done. Also check a retained synthetic transcript when available.
+3. Check title dragging, the resize grip (including a long hover), crop dragging, web right-clicks and drags of selected text, links and images. Record any visible content, menu, tooltip, drag image, resize cursor, blank patch or transient flash separately. Keep the entire sequence visible to the independent observer, including the moment a control opens or closes.
+4. Repeat three times per presenter. Verify local selection, an intact remote background and continued updates in other windows. Mark an invalid Normal control, missing receiver, absent client or unexercised gesture separately. Only report a pass for the specific combinations actually observed.
+
 For each application, run at least **three trials** with an independent receiving device:
 
 1. Use a private test meeting and synthetic desktop content. Keep microphone and camera off unless explicitly needed.

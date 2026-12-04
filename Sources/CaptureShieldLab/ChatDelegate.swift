@@ -138,7 +138,7 @@ import CaptureCore
             visible: ([main!] + popups).filter { $0.window?.isVisible == true })
         for controller in hiddenWindows {
             controller.closeCommands()
-            controller.speechPane.closeChoices()
+            controller.speechPane.dismissTransientControls()
             controller.cancelPendingFocus()
             controller.cancelScreenshot()
             controller.window?.attachedSheet?.orderOut(nil)

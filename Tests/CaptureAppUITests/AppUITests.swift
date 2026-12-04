@@ -519,6 +519,21 @@ import XCTest
         XCTAssertEqual(mainWindow()["speechPhase"] as? String, "idle")
         draftContains("Source choice fixture")
         waitText("Images: 0 · Sends: 0")
+        click("legacy-more")
+        mainUI.buttons["Compatibility"].click()
+        let summary = app.textViews["compatibility-summary"].firstMatch
+        XCTAssertTrue(summary.waitForExistence(timeout: 10))
+        summary.rightClick()
+        let selectAll = app.buttons["inline-text-select-all"].firstMatch
+        XCTAssertTrue(selectAll.waitForExistence(timeout: 10))
+        selectAll.click()
+        XCTAssertTrue(app.buttons["inline-text-copy"].firstMatch.isEnabled)
+        XCTAssertFalse(app.buttons["inline-text-cut"].firstMatch.isHittable)
+        app.buttons["inline-text-done"].firstMatch.click()
+        app.buttons["compatibility-done"].firstMatch.click()
+        wait("Dismissed diagnostics without tracking an AppKit menu") {
+            !self.app.textViews["compatibility-summary"].firstMatch.isHittable && self.record()["menuTrackingStarts"] as? Int == before
+        }
         mainUI.radioButtons["Normal"].click()
         wait("Normal restored the same selection") { normal.isHittable && normal.value as? String == "Second synthetic source" }
     }

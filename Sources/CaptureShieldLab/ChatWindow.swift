@@ -366,7 +366,7 @@ import CaptureCore
     @objc private func toggleCommands() {
         guard preferences.mode == .legacy else { return }
         if !commands.isHidden { closeCommands(); return }
-        speechPane.closeChoices()
+        speechPane.dismissTransientControls()
         commands.isHidden = false; webTop.constant = commands.fittingSize.height + 8
         updateLegacyCommands()
     }
@@ -523,7 +523,7 @@ import CaptureCore
     if(es.length===1){es[0].focus({preventScroll:true});return document.activeElement===es[0];}return false;})()
     """#
     func windowDidResignKey(_ notification: Notification) {
-        cancelPendingFocus(); speechPane.closeChoices()
+        cancelPendingFocus(); speechPane.dismissTransientControls()
     }
     func setStatus(_ text: String) {
         lastStatus = text
@@ -535,7 +535,7 @@ import CaptureCore
     func setShortcutWarning(_ text: String) { shortcutWarning = text.isEmpty ? "" : text + " "; setStatus(lastStatus) }
     func noteOSUpgrade() { osUpgradeNotice = true; setStatus(lastStatus) }
     func showSpeechPane(_ show: Bool) {
-        if !show { speechPane.closeChoices() }
+        if !show { speechPane.dismissTransientControls() }
         speechPane.isHidden = !show; updateSpeechHeight()
     }
     private func updateSpeechHeight() {
@@ -648,7 +648,7 @@ import CaptureCore
     }
     @objc private func clearLogin() { askToClear?() }
     func windowShouldClose(_ sender: NSWindow) -> Bool { hideOrClose(); return !isMain }
-    func windowWillMiniaturize(_ notification: Notification) { closeCommands(); speechPane.closeChoices() }
+    func windowWillMiniaturize(_ notification: Notification) { closeCommands(); speechPane.dismissTransientControls() }
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { editingUndoManager }
     func windowDidMove(_ notification: Notification) {
         guard notification.object as? NSWindow === window else { return }

@@ -6,7 +6,7 @@ import CaptureCore
     let source = NSPopUpButton()
     let language = NSPopUpButton()
     let status = NSTextField(wrappingLabelWithString: "Choose an audio source. Browser audio may include other tabs. Microphone is off.")
-    let result = NSTextView()
+    let result = ContextTextView()
     let record = NSButton(title: "Record", target: nil, action: nil)
     let prepare = NSButton(title: "Prepare language", target: nil, action: nil)
     let refresh = NSButton(title: "", target: nil, action: nil)
@@ -120,7 +120,8 @@ import CaptureCore
         reviewSelection.target = self; reviewSelection.action = #selector(reviewSelectionChanged)
         resultButtons = NSStackView(views: [reviewSelection, reviewButton, add]); resultButtons.spacing = 8
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 4
-        [row, settingsRow!, status, scroll, resultButtons!, choices].forEach { stack.addArrangedSubview($0) }
+        [row, settingsRow!, status, scroll, resultButtons!, result.actions, choices].forEach { stack.addArrangedSubview($0) }
+        result.actionsChanged = { [weak self] in self?.refreshLayout() }
         stack.translatesAutoresizingMaskIntoConstraints = false; addSubview(stack)
         NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8), stack.topAnchor.constraint(equalTo: topAnchor, constant: 4),
@@ -146,7 +147,7 @@ import CaptureCore
         // Selecting all and replacing a retained transcript must not collapse
         // the editor at the moment the user deletes the old text.
         if result.string.isEmpty && !editable { transcriptExpanded = false }
-        if !idle { closeChoices(); settingsExpanded = false }
+        if !idle { dismissTransientControls(); settingsExpanded = false }
         switch phase {
         case .idle: summary.stringValue = busy ? "Preparing…" : (error ? "Needs attention" : "Ready · \(self.sourceName)")
         case .preparing: summary.stringValue = "Preparing · \(self.sourceName)"
@@ -197,6 +198,7 @@ import CaptureCore
         status.isHidden = !detailsExpanded
         scroll.isHidden = !transcriptExpanded
         resultButtons.isHidden = !transcriptExpanded
+        if !transcriptExpanded { result.dismissActions() }
         source.isHidden = legacy; language.isHidden = legacy
         sourceButton.isHidden = !legacy; languageSegments.isHidden = !legacy
         sourceButton.title = source.titleOfSelectedItem ?? "Choose source"
@@ -210,12 +212,14 @@ import CaptureCore
         settings.toolTip = settingsExpanded ? "Close audio settings" : "Audio source, language and preparation"
         let next = Self.compactHeight + (settingsExpanded ? 32 : 0) + (detailsExpanded ? 56 : 0)
             + (transcriptExpanded ? editorHeight.constant + 32 : 0) + (openChoice == nil ? 0 : choices.listHeight + 4)
+            + (result.actions.isHidden ? 0 : 28)
         if preferredHeight != next { preferredHeight = next; heightChanged?() }
     }
     func setSharingMode(_ mode: ChatSharingMode) {
         let next = mode == .legacy
         guard next != legacy else { return }
         closeChoices(); legacy = next
+        result.usesInlineActions = next
         summary.toolTip = next ? nil : sourceName + " · " + (language.titleOfSelectedItem ?? "")
         details.toolTip = next ? nil : status.stringValue
         refreshLayout()
@@ -225,11 +229,13 @@ import CaptureCore
         openChoice = nil; choices.dismiss(); refreshLayout()
         if restoreFocus { window?.makeFirstResponder(previous == .source ? sourceButton : reviewButton) }
     }
+    func dismissTransientControls() { closeChoices(); result.dismissActions() }
     private func show(_ choice: Choice) {
         guard legacy else { return }
         if openChoice == choice { closeChoices(restoreFocus: true); return }
         let control = choice == .source ? source : reviewSelection
         guard control.isEnabled, control.numberOfItems > 0 else { return }
+        result.dismissActions()
         openChoice = choice
         choices.display(control.itemTitles, selected: control.indexOfSelectedItem,
                         label: choice == .source ? "Audio sources" : "Transcript segments")

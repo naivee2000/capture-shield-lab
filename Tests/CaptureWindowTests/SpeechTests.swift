@@ -274,6 +274,27 @@ import CaptureCore
         #expect(segmented.isHiddenOrHasHiddenAncestor && !popup.isHiddenOrHasHiddenAncestor)
         #expect(popup.indexOfSelectedItem == 1 && !owner.images.isPreviewPresented)
     }
+    @Test func legacyTranscriptContextDoesNotOpenANativeMenu() async throws {
+        let owner = try await fixture(); defer { cleanup(owner) }
+        owner.applyPreferences(.init(mode: .legacy))
+        owner.showSpeechPane(true)
+        let pane = owner.speechPane
+        pane.setTranscript("Selected fixture text"); pane.toggleTranscript()
+        pane.result.setSelectedRange(NSRange(location: 0, length: 8))
+        let window = try #require(owner.window)
+        let event = try #require(NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+            clickCount: 1, pressure: 1))
+        #expect(pane.result.menu(for: event) == nil)
+        #expect(pane.result.selectedRange() == NSRange(location: 0, length: 8))
+        #expect(!pane.result.actions.isHidden && pane.result.actions.window === window)
+        let selectAll = try #require(pane.result.actions.arrangedSubviews.compactMap { $0 as? NSButton }.first { $0.title == "Select All" })
+        selectAll.performClick(nil)
+        #expect(pane.result.selectedRange().length == pane.result.string.utf16.count)
+        #expect(pane.result.string == "Selected fixture text")
+        owner.applyPreferences(.init(mode: .normal))
+        #expect(pane.result.actions.isHidden && pane.result.menu(for: event) != nil)
+    }
     @Test func legacyReviewAndLanguageDispatchOnlyExplicitChoices() {
         _ = NSApplication.shared
         let pane = SpeechPane()
