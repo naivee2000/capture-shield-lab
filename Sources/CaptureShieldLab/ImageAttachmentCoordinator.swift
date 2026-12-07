@@ -2,166 +2,260 @@ import AppKit
 import WebKit
 import CaptureCore
 
-@MainActor final class ImageAttachmentCoordinator {
-    enum Phase: Equatable { case idle, preparing, ready, handedToPage, visible, failed }
+@MainActor final class ImageAttachmentCoordinator: NSObject, WKScriptMessageHandler {
+    enum Phase: Equatable { case idle, preparing, ready, handedToPage, visible, needsReview, failed }
+    @MainActor private final class Transfer {
+        let id = UUID()
+        let preview: ImagePreview
+        let encoding: Task<Data, Error>
+        let originalDocument: Task<String?, Never>
+        var revision = 0
+        var document: String?
+        var data: Data?
+        var handed = false
+        var claimed = false
+        var deadline: Task<Void, Never>?
+        init(preview: ImagePreview, pixels: CGImage, owner: ChatWindow) {
+            originalDocument = Task { await AttachmentPageBridge.context(in: owner.webView, preview: owner.preview) }
+            self.preview = preview; self.encoding = preview.encoding(for: pixels)
+        }
+    }
     private weak var owner: ChatWindow?
-    private(set) var image: CGImage?
-    private(set) var phase: Phase = .idle
-    var isPreviewPresented: Bool { view?.isHidden == false }
-    private var view: ImagePreview?
-    private var prepared: Data?
-    private var consent = AttachmentConsent()
-    private var epoch = UUID()
-    private var monitor: Task<Void, Never>?
+    private var editor: ImagePreview?
+    private var parkedEditor: ImagePreview?
+    private var active: Transfer?
+    private var waiting: Transfer?
+    private var recovery: Transfer?
     private var store: AttachmentTemporaryStore?
     private var returnGate = ImageReturnGate()
-    init(owner: ChatWindow) { self.owner = owner }
+    private(set) var phase: Phase = .idle
+    var image: CGImage? { (editor ?? recovery?.preview ?? waiting?.preview ?? active?.preview)?.canvas.image }
+    var isPreviewPresented: Bool { editor != nil }
+    var chooserID: UUID? { active?.id }
+    init(owner: ChatWindow) {
+        self.owner = owner
+        super.init()
+        owner.webView.configuration.userContentController.add(self, contentWorld: ChatPageAdapter.world, name: "captureShieldImageEvent")
+    }
     func handleReturn(_ event: NSEvent, marked: Bool, modal: Bool) -> Bool {
-        guard let key = ImageReturnGate.key(for: event) else {
-            if isPreviewPresented, event.type == .keyDown {
-                WindowDiagnostics.activeTest?.noteImageKey(event, phase: String(describing: phase),
-                    action: "not-return", marked: marked, modal: modal, preview: true)
-            }
-            return false
-        }
+        guard let key = ImageReturnGate.key(for: event) else { return false }
         let action = returnGate.action(type: event.type, key: key, modifiers: event.modifierFlags,
             repeatKey: event.isARepeat, preview: isPreviewPresented,
-            pending: phase == .preparing || phase == .ready || phase == .handedToPage,
-            canConfirm: view?.canConfirm == true, marked: marked, modal: modal)
+            pending: !isPreviewPresented && (active != nil || waiting != nil || recovery != nil),
+            canConfirm: editor?.canConfirm == true, marked: marked, modal: modal)
         WindowDiagnostics.activeTest?.noteImageKey(event, phase: String(describing: phase),
             action: String(describing: action), marked: marked, modal: modal, preview: isPreviewPresented)
-        if action == .confirm { view?.addImage() }
+        if action == .confirm { editor?.addImage() }
         return action != .pass
     }
     func prepare(_ image: CGImage) {
-        invalidate(); self.image = image
-        let view = ImagePreview(image: image); self.view = view
-        view.cancel = { [weak self] in
-            self?.owner?.cancelScreenshot()
-            self?.invalidate()
+        if let recovery, editor === recovery.preview, !recovery.handed { self.recovery = nil }
+        let view = ImagePreview(image: image)
+        view.startWarming()
+        view.cancel = { [weak self, weak view] in
+            guard let self, let view, self.editor === view else { return }
+            self.owner?.cancelScreenshot()
+            self.dismissEditor()
+            if let recovery = self.recovery, recovery.preview === view && !recovery.handed { self.acknowledge() }
+            else { self.restoreParkedEditor() }
         }
+        view.acknowledge = { [weak self] in self?.acknowledge() }
         view.retake = { [weak owner] in owner?.captureScreenshot() }
-        view.add = { [weak self, weak view] crop in
-            Task {
-                guard let self, let view, self.view === view else { return }
-                await self.confirm(cropped: crop)
-            }
+        view.add = { [weak self, weak view] pixels in
+            guard let self, let view, self.editor === view else { return }
+            self.confirm(cropped: pixels)
         }
-        showPreview()
+        if active == nil && recovery == nil { phase = .idle }
+        present(view)
     }
-    func setCaptureBusy(_ busy: Bool) {
-        if isPreviewPresented { view?.busy(busy) }
+    private func present(_ view: ImagePreview) {
+        guard let owner, let root = owner.window?.contentView else { return }
+        dismissEditor()
+        editor = view; view.busy(false)
+        view.autoresizingMask = [.width, .height]; root.addSubview(view); updateLayout()
+        owner.closeCommands(); owner.speechPane.dismissTransientControls()
+        owner.window?.makeFirstResponder(view)
     }
-    func showCaptureFailure(_ message: String) {
-        if let view, !view.isHidden { view.showMessage(message) }
+    private func dismissEditor() {
+        guard let editor else { return }
+        if owner?.window?.firstResponder === editor { owner?.window?.makeFirstResponder(owner?.webView) }
+        editor.removeFromSuperview(); self.editor = nil
+    }
+    func setCaptureBusy(_ busy: Bool) { editor?.busy(busy) }
+    func showCaptureFailure(_ message: String) { editor?.captureFailed(message) }
+    func updateLayout() {
+        guard let root = owner?.window?.contentView, let editor else { return }
+        var rect = root.bounds; rect.size.width = max(0, rect.width - (owner?.contentTrailingInset ?? 0))
+        editor.frame = rect
     }
     func showPreview() {
-        guard let root = owner?.window?.contentView, let view else { return }
-        let mayHaveUploaded = phase == .handedToPage || phase == .failed
-        resetRequest(); phase = .idle
-        view.busy(false)
-        view.showMessage(mayHaveUploaded
-            ? "Check the chat for an existing attachment before adding again. Reviewing cancels the previous confirmation; it cannot undo a website upload."
-            : "Drag to crop, or keep the full image. Adding may upload it to ChatGPT; send your message yourself.")
-        if view.superview == nil { view.autoresizingMask = [.width, .height]; root.addSubview(view) }
-        updateLayout()
-        owner?.closeCommands(); owner?.speechPane.dismissTransientControls()
-        view.isHidden = false; owner?.window?.makeFirstResponder(view)
-    }
-    func updateLayout() {
-        guard let root = owner?.window?.contentView, let view else { return }
-        var rect = root.bounds; rect.size.width = max(0, rect.width - (owner?.contentTrailingInset ?? 0))
-        view.frame = rect
-    }
-    private func resetRequest() {
-        epoch = UUID(); consent.cancel(); prepared = nil; monitor?.cancel(); monitor = nil
-    }
-    func invalidate() {
-        resetRequest(); phase = .idle; image = nil
-        if let view, owner?.window?.firstResponder === view { owner?.window?.makeFirstResponder(owner?.webView) }
-        view?.removeFromSuperview(); view = nil
-    }
-    func confirm(cropped image: CGImage) async {
-        guard phase == .idle || phase == .failed, let owner, view != nil else { return }
-        resetRequest(); phase = .preparing; view?.busy(true)
-        let current = epoch
-        do {
-            let data = try await Task.detached { try ImagePreparation.png(image) }.value
-            guard current == epoch else { return }
-            guard let document = await AttachmentPageBridge.context(in: owner.webView, preview: owner.preview), current == epoch else {
-                throw ImageInputError.message("Open a ChatGPT chat with an available image attachment control, then try again. No image was uploaded.")
-            }
-            prepared = data; consent.arm(document: document); phase = .ready
-            view?.isHidden = true; owner.window?.makeFirstResponder(owner.webView)
-            let triggered = await AttachmentPageBridge.request(in: owner.webView, preview: owner.preview)
-            guard current == epoch else { return }
-            if phase == .ready {
-                owner.setStatus(triggered ? "Image prepared. Waiting for the webpage file chooser…" : "Attachment control not identified. Click ChatGPT's + → Add photos & files, or use Images → Review prepared image to cancel/review.")
-            }
-            monitor = Task { [weak self] in await self?.verifyDelivery(epoch: current, document: document) }
-        } catch {
-            guard current == epoch else { return }
-            fail((error as? ImageInputError)?.localizedDescription ?? "Could not prepare the image. Nothing was added.")
+        if let recovery {
+            if let editor, editor !== recovery.preview { parkedEditor = editor }
+            present(recovery.preview)
+            if recovery.handed { recovery.preview.reviewUncertain() }
+            return
+        }
+        if let editor { present(editor); return }
+        if let active, !active.handed, waiting == nil {
+            retire(active); self.active = nil; phase = .idle; present(active.preview)
+        } else if active != nil {
+            owner?.setStatus("Image already handed to the page or queued. Check the chat attachment.")
         }
     }
-    private func verifyDelivery(epoch current: UUID, document: String) async {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(30))
-        while !Task.isCancelled, current == epoch, ContinuousClock.now < deadline, let owner {
-            let identity = await AttachmentPageBridge.identity(in: owner.webView, preview: owner.preview)
-            guard !Task.isCancelled, current == epoch else { return }
-            guard let identity else { fail("Could not observe the current document. Crop retained; check the page before retrying."); return }
-            guard identity == document else { invalidate(); return }
-            guard !Task.isCancelled, current == epoch else { return }
-            if phase == .ready { await AttachmentPageBridge.advance(in: owner.webView) }
-            guard !Task.isCancelled, current == epoch else { return }
-            let observation = await AttachmentPageBridge.observe(in: owner.webView)
-            guard !Task.isCancelled, current == epoch else { return }
-            if phase == .handedToPage {
-                switch observation {
-                case .visible:
-                    phase = .visible; image = nil; view?.removeFromSuperview(); view = nil
-                    owner.setStatus("Attachment visible in the composer. Check its upload status, then send manually. Your draft was not changed.")
-                    return
-                case .failed: fail("The webpage reports an upload error. Crop retained. Check/remove any existing attachment before retrying."); return
-                case .uploading: owner.setStatus("Attachment thumbnail visible; webpage upload is still in progress. Nothing was sent.")
-                case .stale: fail("Attachment display could not be verified. Crop retained. Check the webpage before retrying."); return
-                case .pending: break
+    func confirm(cropped pixels: CGImage) {
+        guard let view = editor else { return }
+        if let recovery, recovery.preview !== view {
+            view.busy(false)
+            view.showMessage("Check the previous attachment first. Use Images → Review prepared image.")
+            return
+        }
+        guard waiting == nil || recovery?.preview === view else {
+            view.busy(false); view.showMessage("One crop is queued. Keep this preview until the earlier images are ready.")
+            return
+        }
+        if let recovery { retire(recovery); self.recovery = nil }
+        guard let owner else { return }
+        let transfer = Transfer(preview: view, pixels: pixels, owner: owner)
+        dismissEditor()
+        owner.window?.makeFirstResponder(owner.webView)
+        if active != nil {
+            waiting = transfer
+            owner.setStatus("Crop queued after the previous image. Nothing was sent.")
+        } else { begin(transfer) }
+        restoreParkedEditor()
+    }
+    private func restoreParkedEditor() {
+        if let parkedEditor { self.parkedEditor = nil; present(parkedEditor) }
+    }
+    private func begin(_ item: Transfer) {
+        active = item; phase = .preparing
+        Task { [weak self] in
+            guard let self, let owner, active === item else { return }
+            do {
+                let data = try await item.encoding.value
+                guard active === item else { return }
+                guard let document = await item.originalDocument.value else {
+                    throw ImageInputError.message("Open a ChatGPT chat with an available image attachment control, then try again. No image was uploaded.")
                 }
+                guard active === item else { return }
+                item.document = document; item.data = data; phase = .ready
+                let installed = await AttachmentPageBridge.request(in: owner.webView, preview: owner.preview, id: item.id, document: document)
+                guard active === item else { return }
+                guard installed else {
+                    fail(item, "Could not safely open this attachment control. Check the page and review the crop before retrying."); return
+                }
+                if phase == .ready {
+                    owner.setStatus("Waiting for the file chooser. If needed, choose ChatGPT’s + → Add photos & files.")
+                }
+                item.deadline = Task { [weak self, weak item] in
+                    do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                    guard let self, let item, active === item else { return }
+                    fail(item, item.handed ? "Image handed to the page. Check the chat; use Images → Review prepared image only if needed." :
+                            "No file chooser callback. Review the crop or use the webpage attachment control.")
+                }
+            } catch {
+                if active === item { fail(item, error.localizedDescription) }
             }
-            do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
         }
-        guard !Task.isCancelled, current == epoch else { return }
-        fail(phase == .handedToPage
-             ? "The file was handed to the webpage, but no completed attachment preview was confirmed within 30 seconds. Crop retained; check the chat before retrying."
-             : "No file chooser callback within 30 seconds. Crop retained. Try Add to Chat again, then click the webpage's + → Add photos & files.")
     }
-    private func fail(_ message: String) {
-        consent.cancel(); prepared = nil; phase = .failed
-        view?.busy(false); view?.isHidden = false; view?.showMessage(message); owner?.setStatus(message)
-        if let view, owner?.window?.attachedSheet == nil { owner?.window?.makeFirstResponder(view) }
-    }
-    func supply(to frame: WKFrameInfo) async -> [URL]? {
-        guard phase == .ready, let owner, owner.window?.isVisible == true, frame.isMainFrame,
-              AttachmentPolicy.allows(frame.request.url, preview: owner.preview),
-              owner.preview || (frame.securityOrigin.protocol == "https" && frame.securityOrigin.host == "chatgpt.com"),
-              let data = prepared else {
-            owner?.setStatus("Use Screenshot or Paste Image, review it, then choose Add to Chat."); return nil
+    private func retire(_ item: Transfer) {
+        item.deadline?.cancel(); item.deadline = nil; item.data = nil
+        if let webView = owner?.webView {
+            Task { await AttachmentPageBridge.cancel(in: webView, id: item.id) }
         }
-        let current = epoch
-        guard let document = await AttachmentPageBridge.context(in: owner.webView, preview: owner.preview),
-              current == epoch, await AttachmentPageBridge.permitsChooser(in: owner.webView),
-              current == epoch, consent.consume(document: document) else { return nil }
+    }
+    private func fail(_ item: Transfer, _ message: String, reportedError: Bool = false) {
+        guard active === item else { return }
+        // Keep an issued file's observer alive for a late thumbnail or a
+        // confirmed removal. Its immutable ID cannot operate on another crop.
+        if item.handed { item.deadline?.cancel(); item.deadline = nil }
+        else { retire(item) }
+        active = nil; recovery = item; phase = item.handed && !reportedError ? .needsReview : .failed
+        owner?.setStatus(message)
+        // Never bring an accepted image back on top of the chat or a newer crop.
+        if !item.handed && editor == nil && waiting == nil && owner?.window?.isVisible == true {
+            present(item.preview); item.preview.showMessage(message)
+        }
+    }
+    private func acknowledge() {
+        if editor === recovery?.preview { dismissEditor() }
+        let uncertainDraft = recovery?.handed == true
+        if let recovery { retire(recovery) }
+        recovery = nil; restoreParkedEditor()
+        if uncertainDraft && waiting != nil { reviewQueuedCrop() }
+        else { next() }
+    }
+    private func reviewQueuedCrop() {
+        recovery = waiting; waiting = nil; phase = .needsReview
+        owner?.setStatus("Check the current draft. Use Images → Review prepared image to confirm the queued crop again.")
+    }
+    private func next() {
+        if let item = waiting {
+            waiting = nil; begin(item)
+        } else { phase = .idle }
+    }
+    func supply(to frame: WKFrameInfo, requestID: UUID?) async -> [URL]? {
+        guard let owner, frame.isMainFrame, AttachmentPolicy.allows(frame.request.url, preview: owner.preview),
+              owner.preview || (frame.securityOrigin.protocol == "https" && frame.securityOrigin.host == "chatgpt.com") else { return nil }
+        let item = active
+        let filename = requestID.map { "image-\($0).png" }
+        let granted = await AttachmentPageBridge.claim(in: owner.webView, id: requestID, document: item?.document, filename: filename)
+        guard granted, let item, active === item, item.id == requestID, phase == .ready, !item.claimed,
+              owner.window?.isVisible == true, let data = item.data else { return nil }
+        item.claimed = true
         do {
             if store == nil { store = try AttachmentTemporaryStore() }
-            let url = try store!.writePNG(data)
-            phase = .handedToPage; prepared = nil
-            await AttachmentPageBridge.didDeliver(in: owner.webView, filename: url.lastPathComponent)
-            guard current == epoch else { return nil }
-            owner.setStatus("File handed to webpage. Waiting for an attachment preview; nothing was sent.")
+            let url = try store!.writePNG(data, id: item.id)
+            item.data = nil; item.handed = true; phase = .handedToPage
             return [url]
-        } catch {
-            fail("Could not create the temporary image. Nothing was added."); return nil
+        } catch { fail(item, "Could not write this image. Nothing was added."); return nil }
+    }
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let owner, message.webView === owner.webView, message.frameInfo.isMainFrame,
+              AttachmentPolicy.allows(owner.webView.url, preview: owner.preview),
+              let body = message.body as? [String:String], let item = active ?? recovery, body["id"] == item.id.uuidString,
+              body["doc"] == item.document, let raw = body["value"], let event = AttachmentPageBridge.Observation(rawValue: raw) else { return }
+        item.revision += 1
+        let revision = item.revision
+        switch event {
+        case .advance:
+            if phase == .ready { Task { await AttachmentPageBridge.advance(in: owner.webView, id: item.id) } }
+        case .pending: break
+        case .stale, .failed:
+            fail(item, event == .failed ? "The page reports an upload error. Check the chat and review the crop." :
+                     "The composer changed before confirmation. Check the attachment before retrying.", reportedError: event == .failed)
+        case .sent, .removed:
+            guard item.handed else { return }
+            if editor === item.preview { dismissEditor(); restoreParkedEditor() }
+            retire(item); active = nil; recovery = nil
+            if event == .sent && waiting != nil { reviewQueuedCrop() }
+            else { next() }
+        case .uploading:
+            if item.handed { owner.setStatus("Image attached. Waiting for the webpage to enable sending…") }
+        case .visible:
+            guard item.handed else { return }
+            Task {
+                guard active === item || recovery === item else { return }
+                if editor === item.preview { dismissEditor(); restoreParkedEditor() }
+                if waiting == nil && editor == nil && owner.window?.isKeyWindow == true,
+                   owner.window?.firstResponder === owner.webView || (owner.window?.firstResponder as? NSView)?.isDescendant(of: owner.webView) == true {
+                    await AttachmentPageBridge.focus(in: owner.webView, id: item.id)
+                }
+                guard (active === item || recovery === item), item.revision == revision else { return }
+                retire(item); active = nil; recovery = nil
+                if waiting != nil { next() }
+                else { phase = .visible; owner.setStatus("Image ready. Press Return in the chat to send.") }
+            }
         }
     }
-    func close() { invalidate(); store?.close(); store = nil }
+    func invalidate() {
+        if let active { retire(active) }
+        if let recovery { retire(recovery) }
+        active = nil; waiting = nil; recovery = nil; parkedEditor = nil; phase = .idle
+        dismissEditor()
+    }
+    func close() {
+        invalidate(); store?.close(); store = nil
+        owner?.webView.configuration.userContentController.removeScriptMessageHandler(forName: "captureShieldImageEvent", contentWorld: ChatPageAdapter.world)
+    }
 }

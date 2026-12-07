@@ -97,11 +97,11 @@ final class AttachmentTemporaryStore {
             Darwin.close(descriptor)
         }
     }
-    func writePNG(_ data: Data) throws -> URL {
+    func writePNG(_ data: Data, id: UUID = UUID()) throws -> URL {
         guard lock >= 0, data.count <= AttachmentPolicy.maximumBytes else {
             throw ImageInputError.message("Attachment storage is closed or the image exceeds 20 MiB.")
         }
-        let url = directory.appendingPathComponent("image-\(UUID()).png")
+        let url = directory.appendingPathComponent("image-\(id).png")
         try data.write(to: url, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         return url

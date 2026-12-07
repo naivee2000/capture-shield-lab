@@ -3,7 +3,7 @@ name: macOS compatibility
 on:
   workflow_dispatch:
   push:
-    branches: [main, codex/app-ui-compatibility, codex/floating-focus-065, codex/floating-focus-065-final, codex/continuous-recording-066, codex/web-presentation-067, codex/enter-resize-068, codex/stability-069, codex/language-preparation-0610, codex/legacy-menu-0611, codex/audio-source-shortlist-0612]
+    branches: [main, codex/app-ui-compatibility, codex/floating-focus-065, codex/floating-focus-065-final, codex/continuous-recording-066, codex/web-presentation-067, codex/enter-resize-068, codex/stability-069, codex/language-preparation-0610, codex/legacy-menu-0611, codex/audio-source-shortlist-0612, codex/image-handoff-0613]
     paths:
       - '.github/workflows/macos-compatibility.yml'
       - 'Package.swift'

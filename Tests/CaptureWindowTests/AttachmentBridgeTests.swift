@@ -34,7 +34,7 @@ import CaptureCore
         """, baseURL: nil)
         try await wait(controller.webView, "typeof window.wrong === 'number'")
         controller.images.prepare(try ImagePreparation.decode(ImagePipelineTests.fixture()))
-        await controller.images.confirm()
+        controller.images.confirm()
         try await Task.sleep(for: .milliseconds(400))
         #expect(try await controller.webView.evaluateJavaScript("window.wrong") as? Int == 0)
         #expect(controller.images.phase == .ready)
@@ -44,7 +44,7 @@ import CaptureCore
         controller.webView.loadHTMLString(Self.html, baseURL: nil)
         try await wait(controller.webView, "typeof window.changes === 'number'")
         controller.images.prepare(try ImagePreparation.decode(ImagePipelineTests.fixture()))
-        await controller.images.confirm()
+        controller.images.confirm()
         try await wait(controller.webView, "window.bytes > 0")
         _ = try await controller.webView.evaluateJavaScript("const icon=document.createElement('img');icon.src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\"><rect width=\"16\" height=\"16\" fill=\"red\"/></svg>';document.body.append(icon)")
         try await Task.sleep(for: .milliseconds(400))
@@ -56,7 +56,7 @@ import CaptureCore
         controller.webView.loadHTMLString(Self.html, baseURL: nil)
         try await wait(controller.webView, "typeof window.changes === 'number'")
         controller.images.prepare(try ImagePreparation.decode(ImagePipelineTests.fixture()))
-        await controller.images.confirm()
+        controller.images.confirm()
         try await wait(controller.webView, "window.bytes > 0")
         _ = try await controller.webView.evaluateJavaScript("""
         const file=document.querySelector('#file').files[0];
@@ -75,7 +75,7 @@ import CaptureCore
         controller.webView.loadHTMLString(Self.html, baseURL: nil)
         try await wait(controller.webView, "typeof window.changes === 'number'")
         controller.images.prepare(try ImagePreparation.decode(ImagePipelineTests.fixture()))
-        await controller.images.confirm()
+        controller.images.confirm()
         try await wait(controller.webView, "window.bytes > 0")
         _ = try await controller.webView.evaluateJavaScript("const card=document.createElement('button');card.type='button';card.setAttribute('aria-haspopup','menu');card.setAttribute('aria-label',document.querySelector('#file').files[0].name);card.textContent='Loading';document.body.append(card);true")
         try await Task.sleep(for: .milliseconds(400))
@@ -86,7 +86,7 @@ import CaptureCore
         controller.webView.loadHTMLString(Self.html, baseURL: nil)
         try await wait(controller.webView, "typeof window.changes === 'number'")
         controller.images.prepare(try ImagePreparation.decode(ImagePipelineTests.fixture()))
-        await controller.images.confirm()
+        controller.images.confirm()
         try await wait(controller.webView, "window.bytes > 0")
         _ = try await controller.webView.evaluateJavaScript("document.querySelector('[contenteditable]').hidden=true")
         try await Task.sleep(for: .milliseconds(400))
@@ -140,11 +140,11 @@ import CaptureCore
                 _ = try await controller.webView.evaluateJavaScript("document.querySelector('#attachments span > button:last-child').click()")
             }
             controller.images.prepare(image)
-            await controller.images.confirm()
+            controller.images.confirm()
             try await wait(controller.webView, "window.changes === \(attempt)")
             try await waitPhase(controller, .visible)
             // Even a repeated callback retaining the previous pixels must be ignored.
-            await controller.images.confirm(cropped: image)
+            controller.images.confirm(cropped: image)
             let filenames = try #require(try await controller.webView.evaluateJavaScript("[...document.querySelectorAll('#attachments [aria-haspopup]')].map(e=>e.getAttribute('aria-label'))") as? [String])
             #expect(filenames.count == (removePrevious ? 1 : attempt))
             let last = try #require(filenames.last)
@@ -170,7 +170,7 @@ import CaptureCore
         """, baseURL: nil)
         try await wait(controller.webView, "typeof window.changes === 'number'")
         controller.images.prepare(try ImagePreparation.decode(ImagePipelineTests.fixture()))
-        await controller.images.confirm()
+        controller.images.confirm()
         try await wait(controller.webView, "window.bytes > 0")
         #expect(try await controller.webView.evaluateJavaScript("[window.changes,window.libraryClicks]") as? [Int] == [1,0])
         #expect(try await controller.webView.evaluateJavaScript("document.querySelector('#prompt-textarea').textContent") as? String == "Preserve this draft")
@@ -192,7 +192,7 @@ import CaptureCore
         """, baseURL: nil)
         try await wait(controller.webView, "typeof window.right === 'number'")
         controller.images.prepare(try ImagePreparation.decode(ImagePipelineTests.fixture()))
-        await controller.images.confirm()
+        controller.images.confirm()
         try await wait(controller.webView, "window.right === 1")
         #expect(try await controller.webView.evaluateJavaScript("window.wrong") as? Int == 0)
         #expect(try await controller.webView.evaluateJavaScript("document.querySelector('#prompt-textarea').textContent") as? String == "Preserve draft")
@@ -206,7 +206,7 @@ import CaptureCore
         """, baseURL: nil)
         try await wait(controller.webView, "typeof window.wrong === 'number'")
         controller.images.prepare(try ImagePreparation.decode(ImagePipelineTests.fixture()))
-        await controller.images.confirm()
+        controller.images.confirm()
         try await Task.sleep(for: .milliseconds(400))
         #expect(try await controller.webView.evaluateJavaScript("window.wrong") as? Int == 0)
         #expect(controller.images.phase == .ready)
@@ -221,7 +221,7 @@ import CaptureCore
         """, baseURL: nil)
         try await wait(controller.webView, "typeof window.changes === 'number'")
         controller.images.prepare(try ImagePreparation.decode(ImagePipelineTests.fixture()))
-        await controller.images.confirm()
+        controller.images.confirm()
         try await wait(controller.webView, "window.changes === 1")
     }
     @Test func attachmentButtonCanCreateAGenericInputLazily() async throws {
@@ -240,7 +240,7 @@ import CaptureCore
         """, baseURL: nil)
         try await wait(controller.webView, "typeof window.changes === 'number'")
         controller.images.prepare(try ImagePreparation.decode(ImagePipelineTests.fixture()))
-        await controller.images.confirm()
+        controller.images.confirm()
         try await wait(controller.webView, "window.bytes > 0")
         let values = try await controller.webView.evaluateJavaScript("[window.changes,window.sent,document.querySelector('#unrelated').files.length]") as? [Int]
         #expect(values == [1,0,0])
@@ -248,26 +248,30 @@ import CaptureCore
         try await waitPhase(controller, .visible)
         #expect(controller.images.image == nil)
     }
-    @Test func fileCallbackWithoutVisibleAttachmentKeepsCropForRecovery() async throws {
+    @Test func unverifiedDeliveryKeepsCropForExplicitReviewOnly() async throws {
         let controller = fixture(); defer { controller.images.close(); controller.webView.stopLoading(); controller.closeTestFixture() }
         controller.webView.loadHTMLString(Self.html, baseURL: nil)
         try await wait(controller.webView, "typeof window.changes === 'number'")
         controller.images.prepare(try ImagePreparation.decode(ImagePipelineTests.fixture()))
-        await controller.images.confirm()
+        controller.images.confirm()
         try await wait(controller.webView, "window.bytes > 0")
         #expect(controller.images.image != nil)
         #expect(controller.images.phase == .handedToPage)
-        try await waitPhase(controller, .failed, seconds: 35)
+        try await waitPhase(controller, .needsReview, seconds: 35)
         #expect(controller.images.image != nil)
-        #expect(controller.window?.contentView?.subviews.compactMap { $0 as? ImagePreview }.first?.isHidden == false)
+        controller.window?.orderOut(nil); controller.present()
+        #expect(!controller.images.isPreviewPresented)
+        #expect(try await controller.webView.evaluateJavaScript("[window.changes,window.sent]") as? [Int] == [1,0])
+        controller.images.showPreview()
+        #expect(controller.images.isPreviewPresented)
     }
     @Test func missingCallbackTimesOutWithoutLosingCropOrSending() async throws {
         let controller = fixture(); defer { controller.images.close(); controller.webView.stopLoading(); controller.closeTestFixture() }
         controller.webView.loadHTMLString(Self.html.replacingOccurrences(of: "image/png,image/jpeg", with: "application/pdf"), baseURL: nil)
         try await wait(controller.webView, "typeof window.changes === 'number'")
         controller.images.prepare(try ImagePreparation.decode(ImagePipelineTests.fixture()))
-        await controller.images.confirm()
-        #expect(controller.images.phase == .ready)
+        controller.images.confirm()
+        try await waitPhase(controller, .ready)
         try await waitPhase(controller, .failed, seconds: 35)
         #expect(controller.images.image != nil)
         #expect(try await controller.webView.evaluateJavaScript("[window.changes,window.sent]") as? [Int] == [0,0])
@@ -277,7 +281,7 @@ import CaptureCore
         controller.webView.loadHTMLString(Self.html.replacingOccurrences(of: "image/png,image/jpeg", with: "application/pdf"), baseURL: nil)
         try await wait(controller.webView, "typeof window.changes === 'number'")
         controller.images.prepare(try ImagePreparation.decode(ImagePipelineTests.fixture()))
-        await controller.images.confirm()
+        controller.images.confirm()
         _ = try await controller.webView.evaluateJavaScript("document.querySelector('#file').click()")
         try await Task.sleep(for: .milliseconds(200))
         #expect(try await controller.webView.evaluateJavaScript("window.changes") as? Int == 0)
@@ -295,7 +299,7 @@ import CaptureCore
         """, baseURL: nil)
         try await wait(controller.webView, "typeof window.changes === 'number'")
         controller.images.prepare(try ImagePreparation.decode(ImagePipelineTests.fixture()))
-        await controller.images.confirm()
+        controller.images.confirm()
         try await wait(controller.webView, "window.changes === 1")
         #expect(controller.images.phase == .handedToPage)
     }
@@ -304,7 +308,7 @@ import CaptureCore
         controller.webView.loadHTMLString(Self.html, baseURL: nil)
         try await wait(controller.webView, "typeof window.changes === 'number'")
         controller.images.prepare(try ImagePreparation.decode(ImagePipelineTests.fixture()))
-        await controller.images.confirm()
+        controller.images.confirm()
         try await wait(controller.webView, "window.bytes > 0")
         _ = try await controller.webView.evaluateJavaScript("const error=document.createElement('div');error.setAttribute('role','alert');error.textContent='Upload failed';document.body.append(error)")
         try await waitPhase(controller, .failed)
@@ -345,9 +349,9 @@ import CaptureCore
         controller.images.prepare(try ImagePreparation.decode(ImagePipelineTests.fixture()))
         let before = try await controller.webView.evaluateJavaScript("window.changes") as? Int
         #expect(before == 0)
-        await controller.images.confirm()
+        controller.images.confirm()
         try await wait(controller.webView, "window.bytes > 0")
-        await controller.images.confirm()
+        controller.images.confirm()
         let values = try await controller.webView.evaluateJavaScript("[window.changes,window.sent]") as? [Int]
         #expect(values == [1,0])
         let draft = try await controller.webView.evaluateJavaScript("document.querySelector('[contenteditable]').textContent") as? String
@@ -358,7 +362,7 @@ import CaptureCore
         controller.webView.loadHTMLString(Self.html.replacingOccurrences(of: "image/png,image/jpeg", with: "application/pdf"), baseURL: nil)
         try await wait(controller.webView, "typeof window.changes === 'number'")
         controller.images.prepare(try ImagePreparation.decode(ImagePipelineTests.fixture()))
-        await controller.images.confirm()
+        controller.images.confirm()
         let changes = try await controller.webView.evaluateJavaScript("window.changes") as? Int
         #expect(changes == 0)
         controller.webView.loadHTMLString("<html><body>Next document</body></html>", baseURL: nil)
@@ -370,7 +374,8 @@ import CaptureCore
         controller.webView.loadHTMLString("<html><body>Unknown page</body></html>", baseURL: nil)
         try await wait(controller.webView, "document.body?.textContent === 'Unknown page'")
         controller.images.prepare(try ImagePreparation.decode(ImagePipelineTests.fixture()))
-        await controller.images.confirm()
+        controller.images.confirm()
+        try await waitPhase(controller, .failed)
         let preview = controller.window?.contentView?.subviews.compactMap { $0 as? ImagePreview }.first
         let visibleText = preview?.subviews.compactMap { $0 as? NSTextField }.filter { !$0.isHidden }.map(\.stringValue).joined(separator: " ") ?? ""
         #expect(visibleText.contains("Open a ChatGPT chat"))
@@ -380,10 +385,10 @@ import CaptureCore
         controller.webView.loadHTMLString(Self.html.replacingOccurrences(of: "image/png,image/jpeg", with: "application/pdf"), baseURL: nil)
         try await wait(controller.webView, "typeof window.changes === 'number'")
         controller.images.prepare(try ImagePreparation.decode(ImagePipelineTests.fixture()))
-        await controller.images.confirm()
+        controller.images.confirm()
         controller.images.showPreview()
         _ = try await controller.webView.evaluateJavaScript("document.querySelector('#file').accept='image/png';")
-        await controller.images.confirm()
+        controller.images.confirm()
         try await wait(controller.webView, "window.bytes > 0")
         let count = try await controller.webView.evaluateJavaScript("window.changes") as? Int
         #expect(count == 1)
@@ -392,8 +397,8 @@ import CaptureCore
 
 
 @MainActor private extension ImageAttachmentCoordinator {
-    func confirm() async {
+    func confirm() {
         guard let image else { return }
-        await confirm(cropped: image)
+        confirm(cropped: image)
     }
 }

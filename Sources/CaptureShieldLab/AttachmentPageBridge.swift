@@ -2,7 +2,7 @@ import WebKit
 import CaptureCore
 
 @MainActor enum AttachmentPageBridge {
-    enum Observation: String { case pending, uploading, visible, failed, stale }
+    enum Observation: String { case advance, pending, uploading, visible, failed, stale, sent, removed }
     private static let contextScript = #"""
     (() => {
       const editors=[...document.querySelectorAll('[data-composer-markdown][contenteditable="true"],#prompt-textarea[contenteditable="true"],textarea#prompt-textarea,textarea#mobile-composer-prompt')];
@@ -37,13 +37,13 @@ import CaptureCore
     // The bridge retains DOM references, never composer text or network credentials.
     // Generic inputs need composer/form association or a synchronous click from a
     // recognized attachment action. Merely appearing elsewhere is never association.
-    static func request(in webView: WKWebView, preview: Bool) async -> Bool {
-        guard await context(in: webView, preview: preview) != nil else { return false }
-        // evaluateJavaScript reuses the document's global lexical environment.
-        // Keep request configuration local so another image can start a fresh
-        // request without redeclaring a top-level const in the same document.
-        let script = "(()=>{const captureShieldAttachmentPreview=\(preview);\n" + #"""
+    static func request(in webView: WKWebView, preview: Bool, id: UUID, document: String) async -> Bool {
+        guard AttachmentPolicy.allows(webView.url, preview: preview) else { return false }
+        let script = #"""
+        return (()=>{
+          if(location.href+'\n'+window.captureShieldAttachmentDocument!==doc)return false;
           window.captureShieldAttachment?.cancel();
+          if(window.captureShieldOutstandingPicker)return false;
           const editor=[...document.querySelectorAll('[data-composer-markdown][contenteditable="true"],#prompt-textarea[contenteditable="true"],textarea#prompt-textarea,textarea#mobile-composer-prompt')].find(e=>e.getBoundingClientRect().height>0);
           const scope=(editor?.closest('form')||editor?.closest('[data-composer-body]'))||(captureShieldAttachmentPreview?document.body:null);
           if(!scope)return false;
@@ -53,10 +53,26 @@ import CaptureCore
           const initialAlerts=new Set(scope.querySelectorAll('[role="alert"]'));
           const initialPopups=new Set(scope.querySelectorAll('button[aria-haspopup],[role="button"][aria-haspopup]'));
           const backgroundThumbnails=new Map();
-          const state={editor,scope,href:location.href,clicked:false,opened:false,menuClicked:false,delivered:false,filename:null};
-          const events=new AbortController();state.cancel=()=>events.abort();
-          const acceptsImage=e=>!e.accept||/^(\*|\*\/\*)$/.test(e.accept.trim())||/image\/|\.png|\.jpe?g/i.test(e.accept);
-          const inComposer=e=>scope.contains(e)||(scope instanceof HTMLFormElement&&e.form===scope);
+          const state={id,editor,scope,href:location.href,clicked:false,opened:false,menuClicked:false,delivered:false,filename:null};
+          const events=new AbortController();
+          let observer, cancelled=false, scheduled=false, last;
+          const post=value=>window.webkit.messageHandlers.captureShieldImageEvent.postMessage({id,doc,value});
+          const changed=()=>{
+            if(cancelled||scheduled)return;
+            scheduled=true;
+            queueMicrotask(()=>{
+              scheduled=false;
+              if(cancelled)return;
+              if(state.href===location.href&&state.sent&&state.card&&!state.card.isConnected){if(last!=='sent')post('sent');last='sent';return}
+              if(state.href!==location.href||!editor.isConnected){if(last!=='stale')post('stale');last='stale';return}
+              if(!state.clicked){post('advance');return}
+              const value=state.observe();
+              if(value!==last){last=value;post(value)}
+            });
+          };
+          state.cancel=()=>{state.cancelled=true;cancelled=true;observer?.disconnect();events.abort();backgroundThumbnails.clear()};
+          const acceptsImage=e=>!e.hasAttribute('capture')&&!e.webkitdirectory&&(!e.accept||/^(\*|\*\/\*)$/.test(e.accept.trim())||/image\/|\.png|\.jpe?g/i.test(e.accept));
+          const inComposer=e=>scope instanceof HTMLFormElement?e.form===scope:scope.contains(e)&&!e.form;
           const imageInput=e=>!e.disabled&&acceptsImage(e)&&(associated.has(e)||(inComposer(e)&&(state.opened||!!e.accept)));
           const label=e=>{const aria=e.getAttribute('aria-label');if(aria)return aria.trim();const copy=e.cloneNode(true);copy.querySelectorAll('kbd,[aria-hidden="true"]').forEach(n=>n.remove());return (copy.textContent||'').replace(/\s+/g,' ').trim();};
           const attachmentButton=e=>e&&scope.contains(e)&&(e.id==='composer-plus-btn'||/^(Add photos & files|Add photos and files|Add files and more|Add files|Attach files|Attach|添加照片和文件|添加照片与文件|添加文件等内容|添加文件等|添加文件|上传文件)$/.test(label(e)));
@@ -64,22 +80,62 @@ import CaptureCore
           const menuRoot=()=>{const id=state.trigger?.getAttribute('aria-controls');return id?document.getElementById(id):null;};
           const attachmentMenu=e=>e&&e!==state.trigger&&state.opened&&!!menuRoot()&&menuRoot().contains(e)&&menuLabel(e);
           document.addEventListener('click',e=>{
-            const button=e.target.closest?.('button');const isTrigger=button===state.trigger||(!state.trigger&&attachmentButton(button));
+            const button=e.target.closest?.('button');const isTrigger=!!button&&(button===state.trigger||(!state.trigger&&attachmentButton(button)));
             if(isTrigger)state.trigger=button;
             if(isTrigger||attachmentMenu(e.target.closest?.('button,[role="menuitem"]'))){
               state.opened=true;state.inAttachmentAction=true;queueMicrotask(()=>state.inAttachmentAction=false);
             }
             if(e.target instanceof HTMLInputElement&&e.target.type==='file'){
               if(state.inAttachmentAction&&acceptsImage(e.target))associated.add(e.target);
-              if(imageInput(e.target)){state.input=e.target;state.clicked=true;state.pickerAuthorized=true;}
+              if(imageInput(e.target)&&(!state.input||state.input===e.target)&&!state.delivered&&!window.captureShieldOutstandingPicker){
+                state.input=e.target;state.clicked=true;window.captureShieldOutstandingPicker=id;
+              }
             }
           },{capture:true,signal:events.signal});
-          document.addEventListener('change',e=>{if(e.target===state.input&&state.delivered&&[...e.target.files].some(f=>f.name===state.filename))state.fileChanged=true;},{capture:true,signal:events.signal});
-          state.permitChooser=()=>{const permitted=state.pickerAuthorized&&state.input?.isConnected&&imageInput(state.input);state.pickerAuthorized=false;return !!permitted;};
+          document.addEventListener('change',e=>{
+            if(e.target===state.input&&state.delivered&&[...e.target.files].some(f=>f.name===state.filename)){
+              state.fileChanged=true;window.captureShieldKnownImageInput=new WeakRef(e.target);changed();
+            }
+          },{capture:true,signal:events.signal});
+          const sendButtons=()=>[...scope.querySelectorAll('button')].filter(e=>visible(e)&&
+            (e.matches('[data-testid="send-button"],#composer-submit-button')||/^(Send|Send prompt|Send message|发送|发送消息)$/.test(e.getAttribute('aria-label')||'')||(captureShieldAttachmentPreview&&e.id==='send')));
+          const enabled=b=>!b.disabled&&b.getAttribute('aria-disabled')!=='true';
+          const rememberCard=()=>{
+            if(state.card?.isConnected)return;
+            for(const el of scope.querySelectorAll('[aria-haspopup],[data-testid="file-thumbnail"],[data-testid="attachment-preview"],img')){
+              if(el.getAttribute('aria-label')===state.filename||el.getAttribute('title')===state.filename||el.getAttribute('alt')===state.filename){
+                state.card=el.tagName==='IMG'?el.parentElement:el;return;
+              }
+            }
+          };
+          document.addEventListener('click',e=>{
+            if(!state.fileChanged||!(e.isTrusted||captureShieldAttachmentPreview))return;
+            rememberCard();
+            const b=e.target.closest?.('button,[role="button"]');
+            if(b&&sendButtons().includes(b)&&enabled(b)){state.sent=true;changed()}
+            if(b&&state.card?.contains(b)&&/^(Remove (file|image|attachment)|删除(文件|图片|附件)|移除(文件|图片|附件))$/.test(b.getAttribute('aria-label')||'')){
+              state.removeRequested=true;changed();
+            }
+          },{capture:true,signal:events.signal});
+          scope.addEventListener('submit',e=>{
+            if(state.fileChanged&&e.isTrusted&&sendButtons().includes(e.submitter)){state.sent=true;changed()}
+          },{capture:true,signal:events.signal});
+          state.permitChooser=filename=>{
+            const editors=[...document.querySelectorAll('[data-composer-markdown][contenteditable="true"],#prompt-textarea[contenteditable="true"],textarea#prompt-textarea,textarea#mobile-composer-prompt')].filter(visible);
+            if(cancelled||state.delivered||editors.length!==1||editors[0]!==editor||
+              [...document.querySelectorAll('input[type="email"],input[type="password"]')].some(visible)||
+              !state.input?.isConnected||!imageInput(state.input))return false;
+            state.delivered=true;state.filename=filename;changed();return true;
+          };
           state.advance=()=>{
             if(!editor.isConnected||location.href!==state.href)return false;
             if(state.clicked)return true;
             if(!state.opened){
+              const candidates=files().filter(e=>inComposer(e)&&!e.disabled&&acceptsImage(e));
+              const known=window.captureShieldKnownImageInput?.deref();
+              const direct=known&&candidates.includes(known)?known:
+                candidates.length===1&&candidates[0].accept.split(',').every(t=>/^(image\/(?:\*|png|jpe?g)|\.(?:png|jpe?g))$/i.test(t.trim()))?candidates[0]:null;
+              if(direct){associated.add(direct);direct.click();return state.clicked}
               const buttons=[...scope.querySelectorAll('button')].filter(e=>visible(e)&&!e.disabled&&attachmentButton(e));
               if(buttons.length>1)return false;
               if(buttons.length===1){state.opened=true;state.trigger=buttons[0];buttons[0].click();return true;}
@@ -108,6 +164,8 @@ import CaptureCore
           state.observe=()=>{
             if(!editor.isConnected||location.href!==state.href)return 'stale';
             if(!state.delivered||!state.fileChanged)return 'pending';
+            if(state.sent&&state.card&&!state.card.isConnected)return 'sent';
+            if(state.removeRequested&&!state.card?.isConnected)return 'removed';
             const alerts=[...scope.querySelectorAll('[role="alert"]')].filter(e=>!initialAlerts.has(e)&&visible(e));
             if(alerts.some(e=>/fail|error|unable|limit|失败|错误|无法|限制/i.test(e.textContent||'')))return 'failed';
             const associatedPreview=e=>{
@@ -117,7 +175,7 @@ import CaptureCore
               const named=e.getAttribute('alt')===state.filename||(known&&(known.textContent||'').includes(state.filename))||
                 [...card.querySelectorAll('[title],[aria-label]')].some(n=>n.getAttribute('title')===state.filename||n.getAttribute('aria-label')===state.filename);
               const removable=[...card.querySelectorAll('button[aria-label]')].some(b=>visible(b)&&/^(Remove file|Remove image|Remove attachment|删除文件|移除文件|删除图片|移除图片|删除附件|移除附件)$/.test(b.getAttribute('aria-label')||''));
-              return named&&removable;
+              if(named&&removable){state.card=card;return true}return false;
             };
             const added=[...scope.querySelectorAll('img')].filter(e=>(!images.has(e)||images.get(e)!==e.getAttribute('src'))&&visible(e)&&e.complete&&e.naturalWidth>0&&associatedPreview(e));
             // Current ChatGPT uses a filename-labelled popup thumbnail; Remove
@@ -128,42 +186,69 @@ import CaptureCore
               const named=card.getAttribute('aria-label')===state.filename||card.getAttribute('title')===state.filename||
                 (card.getAttribute('aria-labelledby')||'').split(/\s+/).some(id=>document.getElementById(id)?.textContent?.trim()===state.filename);
               if(!named)return false;
+              state.card=card;
               if([...card.querySelectorAll('img')].some(e=>visible(e)&&e.complete&&e.naturalWidth>0))return true;
               return [card,...card.querySelectorAll('*')].some(e=>{
                 if(!visible(e))return false;
                 const match=getComputedStyle(e).backgroundImage.match(/^url\(["']?(blob:[^"')]+|data:image\/[^"')]+)["']?\)$/);
                 if(!match)return false;
                 const url=match[1];
-                if(!backgroundThumbnails.has(url)){const image=new Image();image.src=url;backgroundThumbnails.set(url,image);}
+                if(!backgroundThumbnails.has(url)){const image=new Image();image.onload=changed;image.onerror=changed;image.src=url;backgroundThumbnails.set(url,image);}
                 const image=backgroundThumbnails.get(url);return image.complete&&image.naturalWidth>0;
               });
             });
             if(!added.length&&!popupPreview)return 'pending';
             if([...scope.querySelectorAll('[role="progressbar"],[aria-busy="true"]')].some(visible))return 'uploading';
+            const send=sendButtons();
+            if(send.length>1||(!captureShieldAttachmentPreview&&send.length!==1)||(send.length===1&&!enabled(send[0])))return 'uploading';
             return 'visible';
           };
+          state.focus=()=>{
+            if(state.observe()!=='visible')return false;
+            const active=document.activeElement;
+            if(active===editor)return true;
+            if(active&&active!==document.body&&active!==state.input&&active!==state.trigger&&!menuRoot()?.contains(active))return false;
+            editor.focus({preventScroll:true});return document.activeElement===editor;
+          };
           window.captureShieldAttachment=state;
-          return state.advance();
+          observer=new MutationObserver(records=>{
+            const popup=!state.clicked&&menuRoot();
+            if(!scope.isConnected||!editor.isConnected||records.some(r=>scope.contains(r.target)||
+              (popup&&(popup.contains(r.target)||[...r.addedNodes].some(n=>n.contains(popup))))))changed();
+          });
+          observer.observe(document.documentElement,{childList:true,subtree:true,attributes:true,characterData:true});
+          for(const name of ['load','transitionend','animationend']){
+            document.addEventListener(name,e=>{if(scope.contains(e.target)||menuRoot()?.contains(e.target))changed()},{capture:true,signal:events.signal});
+          }
+          state.advance();changed();
+          return true;
         })()
         """#
-        return (try? await webView.evaluateJavaScript(script, in: nil, contentWorld: ChatPageAdapter.world)) as? Bool ?? false
+        return (try? await webView.callAsyncJavaScript(script, arguments: ["id":id.uuidString,"doc":document,
+            "captureShieldAttachmentPreview":preview], in: nil, contentWorld: ChatPageAdapter.world)) as? Bool ?? false
     }
-    static func permitsChooser(in webView: WKWebView) async -> Bool {
-        (try? await webView.evaluateJavaScript("window.captureShieldAttachment?.permitChooser() ?? false", in: nil, contentWorld: ChatPageAdapter.world)) as? Bool ?? false
+
+    static func claim(in webView: WKWebView, id: UUID?, document: String?, filename: String?) async -> Bool {
+        // The delegate has no request ID. Keep an issued click's ticket until
+        // its callback drains, even when its native request was cancelled.
+        let script = #"""
+        const ticket=window.captureShieldOutstandingPicker;
+        const s=window.captureShieldAttachment;
+        if(ticket!==id&&s?.id===ticket&&!s.cancelled)return false;
+        delete window.captureShieldOutstandingPicker;
+        return !!ticket&&ticket===id&&s?.id===id&&location.href+'\n'+window.captureShieldAttachmentDocument===doc&&s.permitChooser(filename);
+        """#
+        return (try? await webView.callAsyncJavaScript(script, arguments: ["id":id?.uuidString ?? "",
+            "doc":document ?? "", "filename":filename ?? ""], in: nil, contentWorld: ChatPageAdapter.world)) as? Bool ?? false
     }
-    static func advance(in webView: WKWebView) async {
-        _ = try? await webView.evaluateJavaScript("window.captureShieldAttachment?.advance() ?? false", in: nil, contentWorld: ChatPageAdapter.world)
+
+    static func advance(in webView: WKWebView, id: UUID) async {
+        _ = try? await webView.evaluateJavaScript("if(window.captureShieldAttachment?.id==='\(id.uuidString)')window.captureShieldAttachment.advance()", in: nil, contentWorld: ChatPageAdapter.world)
     }
-    static func didDeliver(in webView: WKWebView, filename: String) async {
-        // JSON encoding avoids interpolating a file path into JavaScript source.
-        guard let data = try? JSONSerialization.data(withJSONObject: [filename]), let literal = String(data: data, encoding: .utf8) else { return }
-        _ = try? await webView.evaluateJavaScript("if(window.captureShieldAttachment){window.captureShieldAttachment.delivered=true;window.captureShieldAttachment.filename=\(literal)[0]}", in: nil, contentWorld: ChatPageAdapter.world)
+    static func focus(in webView: WKWebView, id: UUID) async {
+        _ = try? await webView.evaluateJavaScript("if(window.captureShieldAttachment?.id==='\(id.uuidString)')window.captureShieldAttachment.focus()", in: nil, contentWorld: ChatPageAdapter.world)
     }
-    static func observe(in webView: WKWebView) async -> Observation {
-        let value = (try? await webView.evaluateJavaScript("window.captureShieldAttachment?.observe() ?? 'stale'", in: nil, contentWorld: ChatPageAdapter.world)) as? String
-        return Observation(rawValue: value ?? "stale") ?? .stale
-    }
-    static func cancel(in webView: WKWebView) async {
-        _ = try? await webView.evaluateJavaScript("window.captureShieldAttachment?.cancel(); delete window.captureShieldAttachment", in: nil, contentWorld: ChatPageAdapter.world)
+    static func cancel(in webView: WKWebView, id: UUID) async {
+        _ = try? await webView.evaluateJavaScript("if(window.captureShieldAttachment?.id==='\(id.uuidString)'){window.captureShieldAttachment.cancel();delete window.captureShieldAttachment}", in: nil, contentWorld: ChatPageAdapter.world)
     }
 }

@@ -711,9 +711,10 @@ import CaptureCore
     func webViewDidClose(_ webView: WKWebView) { if !isMain { closePopup?() } }
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor @Sendable ([URL]?) -> Void) {
+        let requestID = images.chooserID
         Task { @MainActor [weak self] in
             guard let self else { completionHandler(nil); return }
-            completionHandler(await self.images.supply(to: frame))
+            completionHandler(await self.images.supply(to: frame, requestID: requestID))
         }
     }
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,

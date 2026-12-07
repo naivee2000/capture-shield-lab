@@ -6,6 +6,7 @@ import CaptureCore
     private var start: CGPoint?
     // Image pixels, independent of the preview's current layout/Retina scale.
     private var selectedPixels: CGRect?
+    var selectionChanged: (() -> Void)?
     var isDragging: Bool { start != nil }
     private var selection: CGRect? {
         selectedPixels.map { rect in
@@ -40,7 +41,7 @@ import CaptureCore
         }
         return cropped
     }
-    func reset() { selectedPixels = nil; start = nil; needsDisplay = true }
+    func reset() { selectedPixels = nil; start = nil; needsDisplay = true; selectionChanged?() }
     override func setFrameSize(_ newSize: NSSize) { super.setFrameSize(newSize); needsDisplay = true }
     private func pixels(_ point: CGPoint) -> CGPoint {
         CGPoint(x: (point.x - imageRect.minX) / imageRect.width * CGFloat(image.width),
@@ -71,19 +72,25 @@ import CaptureCore
         if !rect.isEmpty, !rect.isNull { selectedPixels = rect }
         needsDisplay = true
     }
-    override func mouseUp(with event: NSEvent) { mouseDragged(with: event); start = nil }
+    override func mouseUp(with event: NSEvent) { mouseDragged(with: event); start = nil; selectionChanged?() }
 }
 
 @MainActor final class ImagePreview: NSView {
     override var acceptsFirstResponder: Bool { true }
     override func cancelOperation(_ sender: Any?) { cancel?() }
     let canvas: CropCanvas
+    private var warmPixels: CGImage?
+    private var warmEncoding: Task<Data, Error>?
+    private var retakeFailed = false
+    private let usePrevious = NSButton(title: "Use previous image", target: nil, action: nil)
+    private let handled = NSButton(title: "Already handled", target: nil, action: nil)
+    var acknowledge: (() -> Void)?
     var add: ((CGImage) -> Void)?
     var cancel: (() -> Void)?
     var retake: (() -> Void)?
     private let again = NSButton(title: "Retake", target: nil, action: nil)
     private let addButton = NSButton(title: "Add to Chat ↵", target: nil, action: nil)
-    var canConfirm: Bool { addButton.isEnabled && !canvas.isDragging }
+    var canConfirm: Bool { addButton.isEnabled && !canvas.isDragging && !retakeFailed }
     private let notice = NSTextField(wrappingLabelWithString: "Drag to crop, or keep the full image. Adding may upload it to ChatGPT; send your message yourself.")
     init(image: CGImage, crop: @escaping CropCanvas.Cropper = { $0.cropping(to: $1) }) {
         canvas = CropCanvas(image: image, crop: crop)
@@ -101,7 +108,10 @@ import CaptureCore
         addButton.toolTip = "Return or keypad Enter adds this image. It never sends the message."
         reset.setAccessibilityIdentifier("crop-reset"); discard.setAccessibilityIdentifier("image-cancel")
         notice.setAccessibilityIdentifier("image-notice")
-        let controls = NSStackView(views: [reset, again, discard, addButton]); controls.spacing = 8
+        usePrevious.setAccessibilityIdentifier("image-use-previous")
+        usePrevious.target = self; usePrevious.action = #selector(allowPrevious); usePrevious.isHidden = true
+        handled.target = self; handled.action = #selector(acknowledgeDelivery); handled.isHidden = true
+        let controls = NSStackView(views: [handled, usePrevious, reset, again, discard, addButton]); controls.spacing = 8
         notice.font = .systemFont(ofSize: 12); notice.maximumNumberOfLines = 3
         for view in [title, canvas, notice, controls] { view.translatesAutoresizingMaskIntoConstraints = false; addSubview(view) }
         NSLayoutConstraint.activate([
@@ -114,7 +124,39 @@ import CaptureCore
         ])
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-    func busy(_ value: Bool) { addButton.isEnabled = !value; again.isEnabled = !value }
+    func startWarming() {
+        canvas.selectionChanged = { [weak self] in self?.warm() }
+        warm()
+    }
+    private func warm() {
+        warmEncoding?.cancel()
+        warmPixels = try? canvas.confirmedImage()
+        warmEncoding = warmPixels.map(Self.encode)
+    }
+    static func encode(_ pixels: CGImage) -> Task<Data, Error> {
+        Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            return try ImagePreparation.png(pixels)
+        }
+    }
+    func encoding(for pixels: CGImage) -> Task<Data, Error> {
+        if warmPixels === pixels, let warmEncoding { return warmEncoding }
+        return Self.encode(pixels)
+    }
+    func captureFailed(_ message: String) {
+        retakeFailed = true; usePrevious.isHidden = false; addButton.isEnabled = false
+        showMessage(message + " Retake, or explicitly use the previous image.")
+    }
+    @objc private func allowPrevious() {
+        retakeFailed = false; usePrevious.isHidden = true; busy(false)
+    }
+    func reviewUncertain() {
+        handled.isHidden = false
+        addButton.title = "Retry attachment ↵"
+        showMessage("Check the chat first. Choose Already handled if the image was sent, removed or is present. Retry only if it is missing.")
+    }
+    @objc private func acknowledgeDelivery() { acknowledge?() }
+    func busy(_ value: Bool) { addButton.isEnabled = !value && !retakeFailed; again.isEnabled = !value; usePrevious.isEnabled = !value }
     func showMessage(_ text: String) { notice.stringValue = text }
     @objc private func resetCrop() { canvas.reset() }
     @objc private func captureAgain() { retake?() }
@@ -122,7 +164,7 @@ import CaptureCore
     @objc func addImage() {
         guard canConfirm else { return }
         do {
-            let image = try canvas.confirmedImage()
+            let image = try warmPixels ?? canvas.confirmedImage()
             busy(true)
             add?(image)
         } catch {

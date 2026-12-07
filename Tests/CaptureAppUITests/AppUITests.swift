@@ -390,8 +390,14 @@ import XCTest
         waitText("Images: 2 · Sends: 0")
         wait("Keypad attachment is confirmed") { self.mainWindow()["attachmentPhase"] as? String == "visible" }
         draftContains("1357")
-        editor.click(); mainUI.typeKey(XCUIKeyboardKey.return, modifierFlags: [])
-        waitText("Images: 2 · Sends: 1") // Offline fixture proves normal Return resumes.
+        mainUI.typeKey(XCUIKeyboardKey.return, modifierFlags: [])
+        waitText("Images: 2 · Sends: 1") // No extra editor click after confirmation.
+        editor.click(); editor.typeKey("a", modifierFlags: .command); editor.typeKey(.delete, modifierFlags: [])
+        loadImage(); mainUI.typeKey(.return, modifierFlags: [])
+        wait("Image-only draft ready") { self.mainWindow()["attachmentPhase"] as? String == "visible" }
+        waitText("Images: 3 · Sends: 1")
+        mainUI.typeKey(.return, modifierFlags: [])
+        waitText("Images: 3 · Sends: 2")
     }
     func testCompactLegacyGripAndNativeNormalResize() throws {
         XCTAssertFalse(mainUI.buttons["toolbar-sidebar"].exists)

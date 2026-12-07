@@ -118,7 +118,12 @@ extension ScreenshotCompatibilityTests {
         retained.retake?()
         await window.screenshotTask?.value
         #expect(window.images.image === next)
-        #expect(retained.superview != nil && retained.canConfirm)
+        #expect(retained.superview != nil && !retained.canConfirm)
+        let buttons = retained.subviews.compactMap { $0 as? NSStackView }.flatMap(\.arrangedSubviews)
+        let previous = try #require(buttons.compactMap { $0 as? NSButton }.first { $0.accessibilityIdentifier() == "image-use-previous" })
+        #expect(!previous.isHidden && previous.isEnabled)
+        previous.performClick(nil)
+        #expect(retained.canConfirm)
     }
 
     @Test(arguments: [false, true])
