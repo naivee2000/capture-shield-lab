@@ -23,8 +23,24 @@ On the same Apple Silicon Mac (macOS 26.6.2, build 25G83), each version confirme
 
 The WebKit regression also submitted 20 sequences of three same-size, differently colored fixture images to the offline form. It checked the ordered pixel markers at submission. The latency test independently decoded the selected File bytes. The live website and the model's response require separate checks.
 
+The final fixture lets WebKit render the thumbnails and uses native ImageIO to decode the exact files behind them, including the ordered files at submission. On the development Mac its P95 was 13 ms to file change and 43 ms to native readiness. The equivalent hosted measurements were 20 / 68 ms on macOS 15.8.2, 895 / 924 ms on 26.7.2 and 26 / 91 ms on 27.0.1. On the slower runner most elapsed time preceded the file-change event, with no network upload in that fixture. These measurements do not establish a fixed latency for another Mac.
+
 ## Live guest composer
 
 On macOS 26.6.2 the live Chinese guest composer exposed separate photo, file and camera inputs. Its enabled **Add photos** action actually dispatched to the generic file input. The resulting thumbnail was a filename-labelled button next to a second button labelled **Remove file: [filename]**. Treating file input names as proof of their purpose, or looking for Remove only inside the thumbnail button, missed the actual flow.
 
 A native test host using the production chat window and a fresh, nonpersistent ChatGPT session confirmed two 650×220 crops into the same synthetic draft. The first thumbnail decoded red, and after the second handoff the page contained red then blue. The draft survived, its editor had focus and Send was enabled both times. Approximate observed confirmation-to-ready times were 0.95 s and 0.38 s, including the observation interval. No message was sent. Account-specific layouts, network latency and the model's eventual reply require separate user verification.
+
+The clean-clone signed application was also exercised directly on this Mac in an independent live guest session. With permission, a 1000×600 synthetic PNG was pasted from the system clipboard. A mouse drag selected the central arithmetic question and excluded its outer marker. One physical-key-equivalent Return closed the native preview. The visible composer showed the question's thumbnail, an insertion caret, an enabled Send button and the native ready status. The draft was left unsent for the user.
+
+## Packaged application verification
+
+The application and tests at `d1f29e4b5b70` were built from a clean GitHub clone. Both signed bundles resolved to their intended isolated installation with an arm64 macOS 15.6 deployment floor. The local full native regression and all 20 script tests passed. Live audio capture, speech-model recognition and layout export remained opt-in. The following offline packaged UI runs each included the two-Return interaction. Both native and UI deliberate-failure checks were recognized as expected. [GitHub Actions run](https://github.com/naivee2000/capture-shield-lab/actions/runs/47919518878)
+
+| Runner OS (build) | Xcode | UI rounds | Failed / skipped |
+| --- | --- | --- | --- |
+| 15.8.2 (24H232) | 26.3 | 16 + 16 + 16 | 0 / 0 |
+| 26.7.2 (25G332) | 26.6 | 16 + 16 + 16 | 0 / 0 |
+| 27.0.1 (26A434) | 27.2 | 16 + 16 + 16 | 0 / 0 |
+
+The first macOS 15 allocation had no runner and ran zero steps. Its standalone rerun executed all three rounds on 15.8.2. The initial macOS 27 fixture timed out while exercising its canvas-dependent image checks. The final fixture records the loaded image and verifies the underlying file pixels independently; the full macOS 27 run then passed.
