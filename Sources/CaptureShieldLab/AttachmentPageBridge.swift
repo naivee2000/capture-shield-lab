@@ -73,20 +73,34 @@ import CaptureCore
           state.cancel=()=>{state.cancelled=true;cancelled=true;observer?.disconnect();events.abort();backgroundThumbnails.clear()};
           const acceptsImage=e=>!e.hasAttribute('capture')&&!e.webkitdirectory&&(!e.accept||/^(\*|\*\/\*)$/.test(e.accept.trim())||/image\/|\.png|\.jpe?g/i.test(e.accept));
           const inComposer=e=>scope instanceof HTMLFormElement?e.form===scope:scope.contains(e)&&!e.form;
-          const imageInput=e=>!e.disabled&&acceptsImage(e)&&(associated.has(e)||(inComposer(e)&&(state.opened||!!e.accept)));
+          const guestMenu=()=>editor.id==='mobile-composer-prompt'&&scope.querySelector('#octane-mobile-composer-actions-popover[popover]');
+          const imageInput=e=>!e.disabled&&acceptsImage(e)&&(associated.has(e)||(!guestMenu()&&inComposer(e)&&(state.opened||!!e.accept)));
           const label=e=>{const aria=e.getAttribute('aria-label');if(aria)return aria.trim();const copy=e.cloneNode(true);copy.querySelectorAll('kbd,[aria-hidden="true"]').forEach(n=>n.remove());return (copy.textContent||'').replace(/\s+/g,' ').trim();};
           const attachmentButton=e=>e&&scope.contains(e)&&(e.id==='composer-plus-btn'||/^(Add photos & files|Add photos and files|Add files and more|Add files|Attach files|Attach|添加照片和文件|添加照片与文件|添加文件等内容|添加文件等|添加文件|上传文件)$/.test(label(e)));
-          const menuLabel=e=>/^(Add photos & files|Add photos and files|Upload from computer|Upload files|添加照片和文件|添加照片与文件|从计算机上传|上传文件)(?:\s*(?:Upload from computer|从计算机上传))?$/.test(label(e));
-          const menuRoot=()=>{const id=state.trigger?.getAttribute('aria-controls');return id?document.getElementById(id):null;};
-          const attachmentMenu=e=>e&&e!==state.trigger&&state.opened&&!!menuRoot()&&menuRoot().contains(e)&&menuLabel(e);
+          const photoAction=e=>/^(添加照片|上传照片|Add photos|Upload photos)$/.test(label(e));
+          const menuLabel=e=>/^(Add photos|Upload photos|添加照片|上传照片|Add photos & files|Add photos and files|Upload from computer|Upload files|添加照片和文件|添加照片与文件|从计算机上传|上传文件)(?:\s*(?:Upload from computer|从计算机上传))?$/.test(label(e));
+          // The mobile/guest composer uses a native HTML popover next to
+          // its trigger. Its generic file action can require login even when
+          // the separate photo action is enabled.
+          const photoPopover=()=>{
+            const trigger=state.trigger;
+            if(!trigger?.isConnected||!scope.contains(trigger))return null;
+            const linked=trigger.popoverTargetElement;
+            if(linked?.matches('#octane-mobile-composer-actions-popover[popover]'))return linked;
+            const sibling=trigger.parentElement?.querySelector(':scope > #octane-mobile-composer-actions-popover[popover]');
+            return sibling&&scope.contains(sibling)?sibling:null;
+          };
+          const menuRoot=()=>{const id=state.trigger?.getAttribute('aria-controls');return (id&&document.getElementById(id))||photoPopover();};
+          const attachmentMenu=e=>e&&e!==state.trigger&&state.opened&&!e.disabled&&e.getAttribute('aria-disabled')!=='true'&&menuRoot()?.contains(e)&&
+            (guestMenu()?photoAction(e):menuLabel(e));
           document.addEventListener('click',e=>{
             const button=e.target.closest?.('button');const isTrigger=!!button&&(button===state.trigger||(!state.trigger&&attachmentButton(button)));
             if(isTrigger)state.trigger=button;
-            if(isTrigger||attachmentMenu(e.target.closest?.('button,[role="menuitem"]'))){
+            if((isTrigger&&!guestMenu())||attachmentMenu(e.target.closest?.('button,[role="menuitem"]'))){
               state.opened=true;state.inAttachmentAction=true;queueMicrotask(()=>state.inAttachmentAction=false);
             }
             if(e.target instanceof HTMLInputElement&&e.target.type==='file'){
-              if(state.inAttachmentAction&&acceptsImage(e.target))associated.add(e.target);
+              if(state.inAttachmentAction&&acceptsImage(e.target)&&(!guestMenu()||inComposer(e.target)))associated.add(e.target);
               if(imageInput(e.target)&&(!state.input||state.input===e.target)&&!state.delivered&&!window.captureShieldOutstandingPicker){
                 state.input=e.target;state.clicked=true;window.captureShieldOutstandingPicker=id;
               }
@@ -94,16 +108,33 @@ import CaptureCore
           },{capture:true,signal:events.signal});
           document.addEventListener('change',e=>{
             if(e.target===state.input&&state.delivered&&[...e.target.files].some(f=>f.name===state.filename)){
-              state.fileChanged=true;window.captureShieldKnownImageInput=new WeakRef(e.target);changed();
+              state.fileChanged=true;changed();
             }
           },{capture:true,signal:events.signal});
           const sendButtons=()=>[...scope.querySelectorAll('button')].filter(e=>visible(e)&&
             (e.matches('[data-testid="send-button"],#composer-submit-button')||/^(Send|Send prompt|Send message|发送|发送消息)$/.test(e.getAttribute('aria-label')||'')||(captureShieldAttachmentPreview&&e.id==='send')));
           const enabled=b=>!b.disabled&&b.getAttribute('aria-disabled')!=='true';
+          const removesFile=b=>{
+            const name=b?.getAttribute('aria-label')||'';
+            return /^(?:Remove (?:file|image|attachment)|(?:删除|移除)(?:文件|图片|附件))\s*[:：]\s*/i.test(name)&&
+              name.replace(/^[^:：]+[:：]\s*/,'')===state.filename;
+          };
+          const siblingThumbnail=img=>{
+            const button=img.closest('button,[role="button"]');
+            if(!button||img.alt!==state.filename||button.getAttribute('aria-label')!==state.filename)return false;
+            // The live guest composer puts Remove next to its thumbnail button.
+            // A neighboring upload with a different filename is never evidence.
+            const group=button.parentElement;
+            if(!group||group===scope)return false;
+            const remove=[...group.querySelectorAll('button[aria-label]')].find(b=>visible(b)&&removesFile(b));
+            if(!remove)return false;
+            state.card=button;state.removeButton=remove;return true;
+          };
           const rememberCard=()=>{
             if(state.card?.isConnected)return;
             for(const el of scope.querySelectorAll('[aria-haspopup],[data-testid="file-thumbnail"],[data-testid="attachment-preview"],img')){
               if(el.getAttribute('aria-label')===state.filename||el.getAttribute('title')===state.filename||el.getAttribute('alt')===state.filename){
+                if(el.tagName==='IMG'&&siblingThumbnail(el))return;
                 state.card=el.tagName==='IMG'?el.parentElement:el;return;
               }
             }
@@ -113,7 +144,7 @@ import CaptureCore
             rememberCard();
             const b=e.target.closest?.('button,[role="button"]');
             if(b&&sendButtons().includes(b)&&enabled(b)){state.sent=true;changed()}
-            if(b&&state.card?.contains(b)&&/^(Remove (file|image|attachment)|删除(文件|图片|附件)|移除(文件|图片|附件))$/.test(b.getAttribute('aria-label')||'')){
+            if(b&&(b===state.removeButton||(state.card?.contains(b)&&/^(Remove (file|image|attachment)|删除(文件|图片|附件)|移除(文件|图片|附件))$/.test(b.getAttribute('aria-label')||'')))){
               state.removeRequested=true;changed();
             }
           },{capture:true,signal:events.signal});
@@ -133,15 +164,23 @@ import CaptureCore
             if(!state.opened){
               const candidates=files().filter(e=>inComposer(e)&&!e.disabled&&acceptsImage(e));
               const known=window.captureShieldKnownImageInput?.deref();
-              const direct=known&&candidates.includes(known)?known:
-                candidates.length===1&&candidates[0].accept.split(',').every(t=>/^(image\/(?:\*|png|jpe?g)|\.(?:png|jpe?g))$/i.test(t.trim()))?candidates[0]:null;
+              const guest=guestMenu();
+              let direct;
+              if(guest){
+                // The live photo action can dispatch to the generic file input.
+                // Learn its actual target only after an earlier thumbnail verified it.
+                const photos=[...guest.querySelectorAll('button,[role="menuitem"]')].filter(e=>
+                  !e.disabled&&e.getAttribute('aria-disabled')!=='true'&&photoAction(e));
+                if(photos.length===1&&known&&candidates.includes(known))direct=known;
+              }else if(known&&candidates.includes(known)){direct=known}
+              else if(candidates.length===1&&candidates[0].accept.split(',').every(t=>/^(image\/(?:\*|png|jpe?g)|\.(?:png|jpe?g))$/i.test(t.trim()))){direct=candidates[0]}
               if(direct){associated.add(direct);direct.click();return state.clicked}
               const buttons=[...scope.querySelectorAll('button')].filter(e=>visible(e)&&!e.disabled&&attachmentButton(e));
               if(buttons.length>1)return false;
               if(buttons.length===1){state.opened=true;state.trigger=buttons[0];buttons[0].click();return true;}
             }
             if(!state.menuClicked){
-              const items=[...(menuRoot()?.querySelectorAll('button,[role="menuitem"]')||[])].filter(e=>visible(e)&&!e.disabled&&e.getAttribute('aria-disabled')!=='true'&&!e.querySelector('button,[role="menuitem"]')&&attachmentMenu(e));
+              const items=[...(menuRoot()?.querySelectorAll('button,[role="menuitem"]')||[])].filter(e=>visible(e)&&!e.querySelector('button,[role="menuitem"]')&&attachmentMenu(e));
               if(items.length===1){state.menuClicked=true;items[0].click();return true;}
               // Some popup triggers use pointerdown instead of click. Try once, only
               // when this recognized trigger still explicitly reports closed.
@@ -151,6 +190,7 @@ import CaptureCore
                 return true;
               }
             }
+            if(photoPopover())return false;
             const eligible=files().filter(imageInput);
             // The current site has multiple specialized image controls plus one
             // generic file input in the same chat form. Prefer that unique generic
@@ -169,6 +209,7 @@ import CaptureCore
             const alerts=[...scope.querySelectorAll('[role="alert"]')].filter(e=>!initialAlerts.has(e)&&visible(e));
             if(alerts.some(e=>/fail|error|unable|limit|失败|错误|无法|限制/i.test(e.textContent||'')))return 'failed';
             const associatedPreview=e=>{
+              if(siblingThumbnail(e))return true;
               const known=e.closest('[data-testid="file-thumbnail"],[data-testid="attachment-preview"],[data-testid="composer-file"]');
               const card=known||e.parentElement;
               if(!card)return false;
@@ -201,6 +242,7 @@ import CaptureCore
             if([...scope.querySelectorAll('[role="progressbar"],[aria-busy="true"]')].some(visible))return 'uploading';
             const send=sendButtons();
             if(send.length>1||(!captureShieldAttachmentPreview&&send.length!==1)||(send.length===1&&!enabled(send[0])))return 'uploading';
+            window.captureShieldKnownImageInput=new WeakRef(state.input);
             return 'visible';
           };
           state.focus=()=>{

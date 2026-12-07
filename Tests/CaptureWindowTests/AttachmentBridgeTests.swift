@@ -287,6 +287,67 @@ import CaptureCore
         #expect(try await controller.webView.evaluateJavaScript("window.changes") as? Int == 0)
         #expect(controller.images.phase == .ready)
     }
+    @Test(arguments: [false,true]) func guestPhotoActionDeterminesWhichFileInputReceivesTheCrop(usesGenericInput: Bool) async throws {
+        let controller = fixture(); defer { controller.images.close(); controller.closeTestFixture() }
+        let photoID = "octane-mobile-composer-photos-input"
+        let target = usesGenericInput ? "generic" : photoID
+        let decoy = usesGenericInput ? photoID : "generic"
+        controller.webView.loadHTMLString("""
+        <form><textarea id="mobile-composer-prompt">Keep guest draft</textarea>
+        <div><button type="button" aria-label="添加文件等" id="plus">+</button>
+        <div popover id="octane-mobile-composer-actions-popover"><div role="group"><button type="button" id="photos">添加照片</button>
+        <button disabled type="button" aria-label="添加文件。登录后使用。">添加文件</button></div></div></div>
+        <input type="file" id="\(photoID)" accept="image/*"><input type="file" id="generic">
+        <input type="file" accept="image/*" capture="environment"></form><button id="elsewhere">添加照片</button>
+        <script>window.right=0;window.wrong=0;window.opens=0;
+        const by=id=>document.getElementById(id);
+        by('plus').onclick=()=>{opens++;by('octane-mobile-composer-actions-popover').showPopover()};
+        by('photos').onclick=()=>{by('octane-mobile-composer-actions-popover').hidePopover();by('\(target)').click()};
+        by('\(target)').onchange=()=>right++;by('\(decoy)').onchange=()=>wrong++;by('elsewhere').onclick=()=>wrong++;</script>
+        """, baseURL:nil)
+        try await wait(controller.webView,"typeof right==='number'")
+        controller.images.prepare(try ImagePreparation.decode(ImagePipelineTests.fixture()))
+        controller.images.confirm()
+        try await wait(controller.webView,"right+wrong>0")
+        #expect(try await controller.webView.evaluateJavaScript("[right,wrong]") as? [Int] == [1,0])
+        #expect(try await controller.webView.evaluateJavaScript("opens") as? Int == 1)
+        #expect(try await controller.webView.evaluateJavaScript("!!window.captureShieldKnownImageInput", in: nil,
+            contentWorld: ChatPageAdapter.world) as? Bool == false)
+        controller.images.invalidate()
+        _ = try await controller.webView.evaluateJavaScript("""
+        document.getElementById('photos').disabled=true;
+        window.captureShieldKnownImageInput=new WeakRef(document.getElementById('generic'));true
+        """, in:nil, contentWorld:ChatPageAdapter.world)
+        controller.images.prepare(try ImagePreparation.decode(ImagePipelineTests.fixture()))
+        controller.images.confirm()
+        try await wait(controller.webView, "opens===2")
+        #expect(try await controller.webView.evaluateJavaScript("[right,wrong]") as? [Int] == [1,0])
+        #expect(controller.images.phase == .ready)
+    }
+    @Test(arguments: ["移除文件：", "Remove file: "])
+    func siblingThumbnailAndRemoveButtonMustMatchTheCurrentFile(removePrefix: String) async throws {
+        let controller = fixture(); defer { controller.images.close(); controller.closeTestFixture() }
+        controller.webView.loadHTMLString("""
+        <form><textarea id="mobile-composer-prompt">Keep my draft</textarea>
+        <input type="file" accept="image/png"><div id="tile"><button type="button" id="thumbnail"></button>
+        <button type="button" id="remove">×</button></div><button type="button" aria-label="发送消息" disabled id="go">Send</button></form>
+        <script>window.sent=0;go.onclick=()=>sent++;document.querySelector('input').onchange=e=>{
+          const f=e.target.files[0];window.testName=f.name;const img=new Image();img.alt=f.name;img.src=URL.createObjectURL(f);
+          thumbnail.setAttribute('aria-label',f.name);thumbnail.append(img);remove.setAttribute('aria-label','\(removePrefix)previous.png');
+        };</script>
+        """, baseURL: nil)
+        try await wait(controller.webView, "!!document.querySelector('input')?.onchange")
+        controller.images.prepare(try ImagePreparation.decode(ImagePipelineTests.fixture()))
+        controller.images.confirm()
+        try await wait(controller.webView, "document.querySelector('#thumbnail img')?.naturalWidth>0")
+        let observe = "window.captureShieldAttachment.observe()"
+        #expect(try await controller.webView.evaluateJavaScript(observe, in:nil, contentWorld:ChatPageAdapter.world) as? String == "pending")
+        _ = try await controller.webView.evaluateJavaScript("remove.setAttribute('aria-label','\(removePrefix)'+testName);true")
+        #expect(try await controller.webView.evaluateJavaScript(observe, in:nil, contentWorld:ChatPageAdapter.world) as? String == "uploading")
+        _ = try await controller.webView.evaluateJavaScript("go.disabled=false;true")
+        try await waitPhase(controller,.visible)
+        #expect(try await controller.webView.evaluateJavaScript("sent===0 && document.querySelector('textarea').value==='Keep my draft'") as? Bool == true)
+    }
     @Test func recognizedMenuCanOpenAnExistingGenericComposerInput() async throws {
         let controller = fixture(); defer { controller.images.close(); controller.closeTestFixture() }
         controller.webView.loadHTMLString("""
