@@ -493,11 +493,25 @@ struct SpeechDeadlines {
         let failures = [discoveryFailure, languageFailures[language], recordingFailure, reviewFailure].compactMap { $0?.message }
         let sourceLine = selectionPrompt ?? pane.selectedAudioSource.map { "Selected source: \($0.name)." } ?? "Choose an audio source."
         var lines = [sourceLine]
-        if let status = readiness[language] { lines.append("\(language.title) · \(status)") }
+        var needsAttention = selectionPrompt != nil || !failures.isEmpty
+        var summary: String? = pane.selectedAudioSource == nil ? "Choose source" : nil
+        if let status = readiness[language] {
+            var detail = "\(language.title) · \(status)"
+            switch status {
+            case "needs preparation", "authorization needed":
+                detail += ". Click Prepare language."; needsAttention = true
+            case "unsupported", "unavailable", "permission unavailable": needsAttention = true
+            case "downloading": summary = "Language downloading…"
+            case "checking…": summary = "Checking language…"
+            default: break
+            }
+            lines.append(detail)
+        }
         lines.append(contentsOf: failures)
         if pending && reviewFailure == nil { lines.append("Transcript retained for review.") }
         if let idleNote, failures.isEmpty && selectionPrompt == nil { lines.append(idleNote) }
-        pane.showMessage(lines.joined(separator: "\n"), error: selectionPrompt != nil || !failures.isEmpty)
+        pane.showMessage(lines.joined(separator: "\n"), error: needsAttention, idleSummary: summary,
+                         reviewRequired: reviewFailure != nil || !buffer.uncertain.isEmpty)
     }
     private func message(_ text: String) {
         if idle { idleNote = text; showIdleDetails() }

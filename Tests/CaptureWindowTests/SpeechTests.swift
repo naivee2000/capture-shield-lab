@@ -791,6 +791,9 @@ extension SpeechRecoveryTests {
         pane.showSourceSettings()
         try await wait { pane.languageState.stringValue == "needs preparation" }
         #expect(pane.status.stringValue.contains("English"))
+        #expect(pane.status.stringValue.contains("Prepare language"))
+        #expect((try indicator(pane,"speech-summary") as? NSTextField)?.stringValue == "Needs attention")
+        #expect(try indicator(pane,"speech-details").accessibilityValue() as? String == "Warning")
         c.prepareLanguage(); try await wait { c.phase == .idle && pane.languageState.stringValue == "ready" }
         let chooser = pane.language
         chooser.selectItem(at: 1); _ = chooser.sendAction(chooser.action, to: chooser.target)
@@ -798,6 +801,7 @@ extension SpeechRecoveryTests {
         #expect(pane.status.stringValue.contains(TranscriptionLanguage.chinese.title))
         #expect(pane.status.stringValue.contains("downloading"))
         #expect(!pane.status.stringValue.contains("is ready"))
+        #expect(try indicator(pane,"speech-details").accessibilityValue() as? String == "Information")
         #expect(audio.starts == 0)
     }
     @Test func sourceAndLanguageChangesKeepUnresolvedPermissionFailure() async throws {

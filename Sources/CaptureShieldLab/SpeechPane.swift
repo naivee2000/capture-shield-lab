@@ -197,12 +197,12 @@ import CaptureCore
         summary.toolTip = legacy ? nil : self.sourceName + " · " + (language.titleOfSelectedItem ?? "")
         refreshLayout()
     }
-    func showMessage(_ text: String, error: Bool = false) {
+    func showMessage(_ text: String, error: Bool = false, idleSummary: String? = nil, reviewRequired: Bool = true) {
         self.error = error; status.stringValue = text; details.toolTip = legacy ? nil : text
         details.image = NSImage(systemSymbolName: error ? "exclamationmark.circle" : "info.circle", accessibilityDescription: "Transcription details")
         details.setAccessibilityValue(error ? "Warning" : "Information")
-        if phase == .idle { summary.stringValue = busy ? "Preparing…" : (error ? "Needs attention" : "Ready · \(sourceName)") }
-        if phase == .ready { summary.stringValue = error ? "Review required" : "Transcript retained" }
+        if phase == .idle { summary.stringValue = busy ? "Preparing…" : (error ? "Needs attention" : idleSummary ?? "Ready · \(sourceName)") }
+        if phase == .ready { summary.stringValue = error ? (reviewRequired ? "Review required" : "Needs attention") : "Transcript retained" }
         if phase == .preparing { summary.stringValue = text }
         refreshLayout()
     }
