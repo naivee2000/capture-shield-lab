@@ -609,20 +609,45 @@ import XCTest
         func hasDetail(_ text: String) -> Bool {
             status.isHittable && ((status.value as? String ?? "").contains(text) || status.label.contains(text))
         }
+        func focusChatAfterHostChange() {
+            editor.click()
+            let clicked = ProcessInfo.processInfo.systemUptime
+            wait("The chat is key after the helper changed foreground apps") {
+                (self.record()["sampleUptime"] as? Double ?? 0) > clicked &&
+                    self.mainWindow()["key"] as? Bool == true && self.editor.isHittable
+            }
+        }
         func pick(_ name: String, legacy: Bool) {
             let source = legacy ? app.buttons["speech-inline-source"].firstMatch : app.popUpButtons["Audio source application"].firstMatch
-            if !source.isHittable { click("speech-settings") }
+            let before = ProcessInfo.processInfo.systemUptime
+            wait("Current layout before opening the source picker") { (self.record()["sampleUptime"] as? Double ?? 0) > before }
+            if mainWindow()["speechSettingsExpanded"] as? Bool != true { click("speech-settings") }
+            wait("Audio settings are open before choosing \(name)") {
+                self.mainWindow()["speechSettingsExpanded"] as? Bool == true && source.isHittable && source.isEnabled
+            }
             source.click()
-            if legacy { click("speech-all-apps") } else { menuClick("All apps…") }
+            if legacy {
+                wait("The inline source list is open for \(name)") {
+                    (self.mainWindow()["speechChoiceCount"] as? Int ?? 0) > 0 && self.app.buttons["speech-all-apps"].firstMatch.isHittable
+                }
+                click("speech-all-apps")
+            } else { menuClick("All apps…") }
             let search = app.textViews["speech-source-search"].firstMatch
+            wait("Source search is ready") { search.isHittable }
             search.click(); search.typeText(name)
             wait("Unique source matches") { self.mainWindow()["speechChoiceCount"] as? Int == 1 }
             search.typeKey(XCUIKeyboardKey.return, modifierFlags: [])
             wait("Confirmed replacement") { source.value as? String == name }
         }
         for legacy in [false, true] {
+            if legacy {
+                mainUI.radioButtons["Legacy"].click()
+                wait("Legacy window and activation policy are installed") {
+                    self.mainWindow()["sharing"] as? Int == 0 && self.record()["policy"] as? Int == 1
+                }
+            }
             let host = try backgroundHost()
-            mainUI.radioButtons[legacy ? "Legacy" : "Normal"].click()
+            focusChatAfterHostChange()
             pick("QA meeting source", legacy: legacy)
             if legacy {
                 click("speech-record")
@@ -634,8 +659,9 @@ import XCTest
                 self.mainWindow()["speechSourceSelected"] as? Bool == false &&
                     self.mainWindow()["speechPhase"] as? String == (legacy ? "ready" : "idle")
             }
-            if !status.isHittable { click("speech-details") }
-            XCTAssertTrue(hasDetail("Select a source"))
+            focusChatAfterHostChange()
+            if mainWindow()["speechDetailsExpanded"] as? Bool != true { click("speech-details") }
+            wait("Source exit warning is visible") { hasDetail("Select a source") }
             pick("Second synthetic source", legacy: legacy)
             click("speech-details")
             wait("Details now identify the new selection") { hasDetail("Second synthetic source") && !hasDetail("Select a source") }
