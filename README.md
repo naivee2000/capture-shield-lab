@@ -3,7 +3,7 @@
 A native ChatGPT web window and a separate macOS capture-protection lab. Can the window remain visible locally while disappearing from a full-display capture?
 
 **Experimental. No universal invisibility claim.**
-**Version 0.6.14 / build 23** updates the transcription details when a meeting app exits or you select another source or language. Open audio settings to check the selected language on this Mac. Prepare language is explicit. Replacing a source preserves recovered text for review.
+**Version 0.6.14 / build 23** updates the transcription details when a meeting app exits or you select another source or language. Open audio settings to check the selected language on this Mac. Prepare language is explicit. Replacing a source preserves recovered text for review. [Speech status and verification](docs/speech-status-0614.md)
 
 Version 0.6.13 / build 22 lets you crop, press Return to attach, then press Return again when the chat is ready. You may prepare the next crop during upload. Unverified past attachments stay available for explicit review. [Image handoff and verification](docs/image-handoff-0613.md)
 
