@@ -15,9 +15,11 @@ import CaptureCore
     var samples: [Float] = [Float](repeating: 0.2, count: 1600)
     var terminationConfirmed = true
     var discoveryGate: SpeechTestGate?
+    var discoveryError: SpeechFailure?
     var availableSources: [AudioSource] = [.init(bundleID: "test.synthetic", name: "Synthetic Audio", pid: 1)]
     func sources() async throws -> [AudioSource] {
         await discoveryGate?.wait()
+        if let discoveryError { throw discoveryError }
         return availableSources
     }
     func start(source: AudioSource) async throws { starts += 1; await startGate?.wait(); try await Task.sleep(for: delay) }
@@ -632,6 +634,8 @@ extension SpeechRecoveryTests {
         picker.selectItem(at: 0); _ = picker.sendAction(picker.action, to: picker.target)
         try await wait { owner.speechPane.languageState.stringValue == "ready" }
         gate.release()
+        #expect(owner.speechPane.status.stringValue.contains("English · ready"))
+        #expect(!owner.speechPane.status.stringValue.contains("downloading"))
         backend.modelMissing = true
         c.toggle()
         try await wait { c.lastFailure != nil && c.canRecord }
@@ -688,6 +692,10 @@ extension SpeechRecoveryTests {
         defer { if gate.entered { gate.release() } }
         try await wait { c.phase == .ready }
         try await verifyComposer()
+        if path == "cancel" {
+            try await wait { pane.languageState.stringValue == "needs preparation" }
+            #expect(pane.status.stringValue.contains("English · needs preparation"))
+        }
         #expect(backend.assets.requests == 1)
         if path == "failure" || path == "no request" { #expect(c.lastFailure != nil) }
         backend.assets.failure = nil
@@ -725,5 +733,91 @@ extension SpeechTests {
             pane.choices.cancelChoice?()
             #expect(pane.selectedAudioSource?.bundleID == "synthetic.offline.audio")
         }
+    }
+}
+
+extension SpeechRecoveryTests {
+    private func indicator(_ pane: SpeechPane, _ id: String) throws -> NSView {
+        func find(_ view: NSView) -> NSView? {
+            if view.accessibilityIdentifier() == id { return view }
+            return view.subviews.lazy.compactMap(find).first
+        }
+        return try #require(find(pane))
+    }
+    @Test(arguments: [false, true])
+    func sourceNoticeFollowsConfirmedReplacement(recording: Bool) async throws {
+        let owner = try await fixture(); defer { cleanup(owner) }
+        let prefs = FixturePreferences(); defer { prefs.clear() }
+        let audio = TestAudio(), backend = TestSpeech(), pane = owner.speechPane
+        let first = AudioSource(bundleID: "test.first", name: "Fixture A", pid: NSRunningApplication.current.processIdentifier)
+        let second = AudioSource(bundleID: "test.second", name: "Fixture B", pid: -22)
+        audio.availableSources = [first, second]
+        let c = SpeechCoordinator(owner: owner, defaults: prefs.defaults, capture: audio, backend: backend)
+        defer { c.shutdown() }
+        c.refreshSources(); try await wait { c.phase == .idle }
+        pane.selectSource(first)
+        if recording { c.toggle(); try await wait { c.phase == .recording } }
+        audio.availableSources = [second]
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didTerminateApplicationNotification, object: nil,
+            userInfo: [NSWorkspace.applicationUserInfoKey: NSRunningApplication.current])
+        try await wait { pane.selectedAudioSource == nil && c.phase == (recording ? .ready : .idle) }
+        #expect(pane.status.stringValue.contains("Select a source"))
+        pane.setSharingMode(.legacy); pane.showSourceSettings(); pane.requestPicker(inline: true)
+        try await wait { !pane.choices.isHidden }
+        pane.choices.cancelChoice?()
+        #expect(pane.selectedAudioSource == nil && pane.status.stringValue.contains("Select a source"))
+        pane.selectSource(second)
+        #expect(pane.sourceButton.title == "Fixture B")
+        #expect(!pane.status.stringValue.contains("Select a source"))
+        #expect(pane.status.stringValue.contains("Fixture B"))
+        #expect(try indicator(pane, "speech-details").accessibilityValue() as? String == (recording ? "Warning" : "Information"))
+        #expect((try indicator(pane,"speech-summary") as? NSTextField)?.stringValue == (recording ? "Review required" : "Ready · Fixture B"))
+        if recording {
+            #expect(pane.result.string == "Synthetic question")
+            #expect(pane.status.stringValue.localizedCaseInsensitiveContains("review"))
+        }
+        #expect(audio.starts == (recording ? 1 : 0))
+        #expect(try await text(owner) == "Existing draft")
+        #expect(try await owner.webView.evaluateJavaScript("window.sent") as? Int == 0)
+    }
+
+    @Test func languageDetailsFollowCurrentSelectionAndFirstSettingsOpen() async throws {
+        let owner = try await fixture(); defer { cleanup(owner) }
+        let prefs = FixturePreferences(); defer { prefs.clear() }
+        let audio = TestAudio(), backend = TestSpeech(), pane = owner.speechPane
+        backend.inspectResult = [.english: "needs preparation", .chinese: "downloading"]
+        let c = SpeechCoordinator(owner: owner, defaults: prefs.defaults, capture: audio, backend: backend)
+        defer { c.shutdown() }
+        pane.showSourceSettings()
+        try await wait { pane.languageState.stringValue == "needs preparation" }
+        #expect(pane.status.stringValue.contains("English"))
+        c.prepareLanguage(); try await wait { c.phase == .idle && pane.languageState.stringValue == "ready" }
+        let chooser = pane.language
+        chooser.selectItem(at: 1); _ = chooser.sendAction(chooser.action, to: chooser.target)
+        try await wait { pane.languageState.stringValue == "downloading" }
+        #expect(pane.status.stringValue.contains(TranscriptionLanguage.chinese.title))
+        #expect(pane.status.stringValue.contains("downloading"))
+        #expect(!pane.status.stringValue.contains("is ready"))
+        #expect(audio.starts == 0)
+    }
+    @Test func sourceAndLanguageChangesKeepUnresolvedPermissionFailure() async throws {
+        let owner = try await fixture(); defer { cleanup(owner) }
+        let prefs = FixturePreferences(); defer { prefs.clear() }
+        let audio = TestAudio(), backend = TestSpeech(), pane = owner.speechPane
+        audio.availableSources.append(.init(bundleID:"test.second", name:"Fixture B", pid:-22))
+        let c = SpeechCoordinator(owner:owner, defaults:prefs.defaults, capture:audio, backend:backend)
+        defer { c.shutdown() }
+        c.refreshSources(); try await wait { c.phase == .idle }
+        audio.discoveryError = .init(stage:.permission, code:7, message:"Fixture permission denied.")
+        c.refreshSources(); try await wait { c.phase == .idle && c.lastFailure?.stage == .permission }
+        pane.selectSource(audio.availableSources[1])
+        c.prepareLanguage(); try await wait { c.phase == .idle && pane.languageState.stringValue == "ready" }
+        #expect(pane.status.stringValue.contains("Fixture permission denied."))
+        #expect(try indicator(pane,"speech-details").accessibilityValue() as? String == "Warning")
+        audio.discoveryError = nil
+        c.refreshSources(); try await wait { c.phase == .idle }
+        #expect(!pane.status.stringValue.contains("denied"))
+        #expect(pane.status.stringValue.contains("Fixture B"))
+        #expect(audio.starts == 0)
     }
 }

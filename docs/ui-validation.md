@@ -1,6 +1,6 @@
 # Packaged application UI validation
 
-Build 21 adds packaged source search, local favorites and persistence after restart. The current suite requires all 16 cases in each of three rounds. Build 20 added a compact-window test that opens the native Normal source menu as a positive control, then selects and cancels from the Legacy table. It checks direct access to the Legacy controls, the in-window More commands, selected source, native menu-tracking count, recording phase, unchanged draft and zero sends. Its suite contained 15 UI cases per round.
+Build 23 requires 17 cases per round. The source-exit test quits the isolated focus helper, checks the details in Normal and Legacy, and starts the replacement source manually using synthetic audio. Build 21 added packaged source search, local favorites and persistence after restart with 16 cases per round. Build 20 added a compact-window test that opens the native Normal source menu as a positive control, then selects and cancels from the Legacy table. It checks direct access to the Legacy controls, the in-window More commands, selected source, native menu-tracking count, recording phase, unchanged draft and zero sends. Its suite contained 15 UI cases per round.
 
 This suite launches the **actual `.app` built by `scripts/build.sh`** with Apple's `XCUIApplication(url:)`. The separate Xcode project compiles only the UI test runner, not a second application. XCTest drives native controls, keyboard input, crop drags and WebKit upload callbacks. A successful build alone is not a UI result.
 

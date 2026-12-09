@@ -9,7 +9,10 @@ struct SpeechDeadlines {
 }
 
 @MainActor final class SpeechCoordinator {
+    private enum Work { case discover, prepareLanguage, record }
     private final class Session {
+        let work: Work
+        var checkingLanguage = false
         let generation: Int
         let language: TranscriptionLanguage
         let hadPending: Bool
@@ -24,7 +27,8 @@ struct SpeechDeadlines {
         var timer: Task<Void, Never>?
         var deadline: Task<Void, Never>?
         var cleanup: Task<Void, Never>?
-        init(generation: Int, language: TranscriptionLanguage, hadPending: Bool) {
+        init(work: Work, generation: Int, language: TranscriptionLanguage, hadPending: Bool) {
+            self.work = work
             self.generation = generation; self.language = language; self.hadPending = hadPending
         }
     }
@@ -49,6 +53,13 @@ struct SpeechDeadlines {
     private var deliveryDeadline: Task<Void, Never>?
     private var stopped = false
     private var readiness: [TranscriptionLanguage: String] = [:]
+    // Independent lifetimes: replacing a source resolves only its selection prompt.
+    private var selectionPrompt: String?
+    private var discoveryFailure: SpeechFailure?
+    private var languageFailures: [TranscriptionLanguage: SpeechFailure] = [:]
+    private var recordingFailure: SpeechFailure?
+    private var reviewFailure: SpeechFailure?
+    private var idleNote: String?
     private var inspection: Task<Void, Never>?
     private var lastSelection: TranscriptionLanguage?
     private var capability: String {
@@ -95,6 +106,8 @@ struct SpeechDeadlines {
             let sources = try await self.capture.sources()
             try Task.checkCancellation()
             self.sources = sources
+            self.discoveryFailure = nil
+            self.showIdleDetails()
             return sources
         }
         pane?.refreshAction = { [weak self] in self?.refreshSources() }
@@ -108,6 +121,22 @@ struct SpeechDeadlines {
         pane?.reviewSelectionAction = { [weak self] id in self?.selectedReview = id; self?.render() }
         lastSelection = saved
         pane?.sourceAction = { [weak self] in self?.sourceChanged() }
+        pane?.sourceLost = { [weak self] in
+            guard let self else { return }
+            let failure = SpeechFailure(stage: .source, code: 2, message: "The selected audio application exited. Select a source before recording.")
+            self.selectionPrompt = failure.message; self.lastFailure = failure
+            self.idleNote = nil; self.render()
+        }
+        pane?.sourceReadFailed = { [weak self] error in
+            guard let self else { return }
+            let failure = self.failure(error, stage: .source)
+            self.discoveryFailure = failure; self.lastFailure = failure
+            self.showIdleDetails()
+        }
+        pane?.settingsOpened = { [weak self] in
+            guard let self, self.idle, self.readiness[self.language] == nil else { return }
+            self.inspectLanguage()
+        }
         pane?.languageAction = { [weak self] in self?.languageChanged() }
         pane?.editAction = { [weak self] text in
             guard let self, self.selectedReview == nil, self.delivery == nil, self.pane?.result.isEditable == true else { return }
@@ -127,8 +156,6 @@ struct SpeechDeadlines {
                 if self.pane?.selectedAudioSource?.pid == pid {
                     self.sources.removeAll { $0.pid == pid }
                     self.pane?.setSources(self.sources, savedBundle: self.defaults.string(forKey: "SpeechSourceBundleID"))
-                    self.render()
-                    self.report(SpeechFailure(stage: .source, code: 2, message: "The selected audio application exited. Select a source before recording."))
                 }
                 guard pid == self.session?.source?.pid else { return }
                 self.interrupt(SpeechFailure(stage: .source, code: 2, message: "The audio source exited. Review any recovered text before adding it."))
@@ -162,26 +189,34 @@ struct SpeechDeadlines {
         }
     }
     private func sourceChanged() {
-        guard idle else { return }
-        if let source = pane?.selectedAudioSource { defaults.set(source.bundleID, forKey: "SpeechSourceBundleID") }
+        guard idle, let source = pane?.selectedAudioSource else { return }
+        defaults.set(source.bundleID, forKey: "SpeechSourceBundleID")
+        selectionPrompt = nil; idleNote = nil
         render()
     }
     private func languageChanged() {
         guard idle, language != lastSelection else { return }
+        lastSelection = language
+        defaults.set(language.rawValue, forKey: "SpeechLanguage")
+        idleNote = nil
+        inspectLanguage()
+    }
+    private func inspectLanguage() {
         let selected = language
-        lastSelection = selected
-        defaults.set(selected.rawValue, forKey: "SpeechLanguage")
         inspection?.cancel()
         capability = "checking…"
+        showIdleDetails()
         inspection = Task { [weak self, backend] in
             let status = await backend.inspect(selected)
             guard !Task.isCancelled, let self, !self.stopped, self.language == selected else { return }
             self.capability = status
+            if status == "ready" { self.languageFailures[selected] = nil }
+            self.showIdleDetails()
         }
     }
-    private func begin() -> Session? {
+    private func begin(_ work: Work) -> Session? {
         guard idle, let generation = state.begin() else { return nil }
-        let value = Session(generation: generation, language: language, hadPending: buffer.hasText || !buffer.uncertain.isEmpty)
+        let value = Session(work: work, generation: generation, language: language, hadPending: buffer.hasText || !buffer.uncertain.isEmpty)
         session = value; lastFailure = nil; return value
     }
     private func current(_ value: Session) -> Bool { session === value && !value.retiring && !stopped }
@@ -203,7 +238,7 @@ struct SpeechDeadlines {
         }
     }
     func refreshSources(recordWhenReady: Bool = false) {
-        guard let value = begin() else { return }
+        guard let value = begin(.discover) else { return }
         message("Reading audio applications…"); render()
         deadline(value, after: deadlines.preparation, stage: .source)
         value.operation = Task { [weak self] in
@@ -212,16 +247,19 @@ struct SpeechDeadlines {
                 let sources = try await self.capture.sources()
                 try Task.checkCancellation(); guard self.current(value) else { return }
                 self.sources = sources
+                self.discoveryFailure = nil
                 self.pane?.setSources(sources, savedBundle: self.defaults.string(forKey: "SpeechSourceBundleID"))
                 self.finish(value, text: "", autoInsert: false)
                 if recordWhenReady { self.start() }
-                else { self.message("Choose the meeting application. Browser audio includes other tabs. Microphone is off.") }
+                else { self.idleNote = nil; self.showIdleDetails() }
             } catch { if self.current(value) { self.recover(value, failure: self.failure(error, stage: .source)) } }
         }
     }
     func prepareLanguage() {
-        guard let value = begin() else { return }
+        guard let value = begin(.prepareLanguage) else { return }
         inspection?.cancel()
+        value.checkingLanguage = true
+        languageFailures[value.language] = nil
         capability = "checking…"
         render(); message("Checking language assets…")
         // Explicit asset downloads report progress and are cancellable, without
@@ -234,18 +272,19 @@ struct SpeechDeadlines {
                     self.message(progress.text)
                 }
                 try Task.checkCancellation(); guard self.current(value) else { return }
-                self.capability = "ready"; self.finish(value, text: "", autoInsert: false)
-                self.message("On-device language is ready. Click Record when ready.")
+                self.capability = "ready"; self.languageFailures[value.language] = nil
+                self.finish(value, text: "", autoInsert: false)
             } catch { if self.current(value) { self.capability = (error as? SpeechFailure)?.languageReadiness ?? "unavailable"; self.recover(value, failure: self.failure(error, stage: .model)) } }
         }
     }
     private func start() {
         guard let source = pane?.selectedAudioSource else {
+            if selectionPrompt == nil { selectionPrompt = "Select a source, then press Record." }
             pane?.requestMissingSource()
-            message("Select the meeting application, then press Record.")
+            showIdleDetails()
             return
         }
-        guard let owner, owner.window?.attachedSheet == nil, NSApp.modalWindow == nil, let value = begin() else { return }
+        guard let owner, owner.window?.attachedSheet == nil, NSApp.modalWindow == nil, let value = begin(.record) else { return }
         value.source = source; defaults.set(source.bundleID, forKey: "SpeechSourceBundleID")
         message("Checking audio and local language…"); render()
         deadline(value, after: deadlines.preparation, stage: .capture)
@@ -256,6 +295,7 @@ struct SpeechDeadlines {
                 try Task.checkCancellation()
                 guard value.context != nil else { throw SpeechFailure(stage: .insertion, code: 1, message: "Open a ChatGPT chat before recording. Nothing was recorded.") }
                 self.inspection?.cancel()
+                value.checkingLanguage = true
                 self.capability = "checking…"
                 do { try await self.backend.prepare(value.language, download: false) { _ in } }
                 catch {
@@ -264,11 +304,13 @@ struct SpeechDeadlines {
                 }
                 try Task.checkCancellation(); guard self.current(value) else { return }
                 self.capability = "ready"
+                value.checkingLanguage = false; self.languageFailures[value.language] = nil
                 value.captureStatus = "starting"
                 try await self.capture.start(source: source)
                 try Task.checkCancellation(); guard self.current(value) else { return }
                 value.deadline?.cancel(); value.deadline = nil
                 value.captureStatus = "recording"
+                self.recordingFailure = nil
                 self.transition(.recording, value)
                 let start = ContinuousClock.now
                 value.timer = Task { [weak self] in
@@ -327,9 +369,19 @@ struct SpeechDeadlines {
         guard session === value else { return }
         value.timer?.cancel(); value.deadline?.cancel()
         buffer.append(text)
-        session = nil; state.reset(); render()
-        if let failure = value.failure { report(failure) }
-        else { message(buffer.hasText ? "Transcript retained. You can record again, review, or add it to your draft." : "Ready to record again.") }
+        session = nil; state.reset(); idleNote = nil
+        if let failure = value.failure {
+            lastFailure = failure
+            if value.work == .discover { discoveryFailure = failure }
+            else if value.checkingLanguage { languageFailures[value.language] = failure }
+            else if failure.stage == .source && failure.code == 1 { selectionPrompt = failure.message }
+            else if failure.stage == .source && failure.code == 2 {
+                if !text.isEmpty { reviewFailure = failure }
+            } else if !text.isEmpty { reviewFailure = failure }
+            else { recordingFailure = failure }
+        }
+        render()
+        if value.retiring && value.failure == nil && value.checkingLanguage && !stopped { inspectLanguage() }
         if autoInsert && buffer.hasText && !stopped { insert(manual: false, context: value.context) }
     }
     /// Cleanup owns both tasks until they actually settle. A deadline changes
@@ -337,7 +389,7 @@ struct SpeechDeadlines {
     private func recover(_ value: Session, failure: SpeechFailure? = nil, retainPartial: Bool = false) {
         guard session === value else { return }
         if !value.retiring {
-            if capability == "checking…" && inspection?.isCancelled != false { capability = "not checked" }
+            if value.checkingLanguage && capability == "checking…" { capability = "not checked" }
             value.retiring = true; value.retainPartial = retainPartial; value.failure = failure
             value.operation?.cancel(); value.timer?.cancel(); value.deadline?.cancel()
         }
@@ -407,7 +459,8 @@ struct SpeechDeadlines {
             message("Transcript appended to your draft. Review it and send manually.")
         case .uncertain:
             buffer.acknowledge(snapshot, uncertain: true); selectedReview = snapshot.id
-            report(SpeechFailure(stage: .insertion, code: 2, message: "Insertion could not be confirmed. Check the draft before copying missing text. This segment cannot be automatically retried; new recordings remain available."))
+            let failure = SpeechFailure(stage: .insertion, code: 2, message: "Insertion could not be confirmed. Check the draft before copying missing text. This segment cannot be automatically retried; new recordings remain available.")
+            reviewFailure = failure; report(failure)
         default: message("Transcript retained. Show the chat, finish any Chinese composition, and click Add to Chat when ready. You can also record again.")
         }
         render()
@@ -431,8 +484,25 @@ struct SpeechDeadlines {
                     sourceName: session?.source?.name ?? pane.selectedAudioSource?.name, recordEnabled: canRecord,
                     pendingEditable: selectedReview == nil && delivery == nil && (buffer.hasText || idle || session?.hadPending == true))
         owner?.updateRecordButton(recording: state.phase == .recording, enabled: canRecord)
+        showIdleDetails()
     }
-    private func message(_ text: String) { pane?.showMessage(text) }
+    private func showIdleDetails() {
+        guard idle, let pane else { return }
+        let pending = buffer.hasText || !buffer.uncertain.isEmpty
+        if !pending { reviewFailure = nil }
+        let failures = [discoveryFailure, languageFailures[language], recordingFailure, reviewFailure].compactMap { $0?.message }
+        let sourceLine = selectionPrompt ?? pane.selectedAudioSource.map { "Selected source: \($0.name)." } ?? "Choose an audio source."
+        var lines = [sourceLine]
+        if let status = readiness[language] { lines.append("\(language.title) · \(status)") }
+        lines.append(contentsOf: failures)
+        if pending && reviewFailure == nil { lines.append("Transcript retained for review.") }
+        if let idleNote, failures.isEmpty && selectionPrompt == nil { lines.append(idleNote) }
+        pane.showMessage(lines.joined(separator: "\n"), error: selectionPrompt != nil || !failures.isEmpty)
+    }
+    private func message(_ text: String) {
+        if idle { idleNote = text; showIdleDetails() }
+        else { pane?.showMessage(text) }
+    }
     private func failure(_ error: any Error, stage: SpeechFailure.Stage) -> SpeechFailure {
         error as? SpeechFailure ?? SpeechFailure(stage: stage, code: (error as NSError).code,
             message: "\(stage.rawValue.capitalized) failed (code \((error as NSError).code)). Nothing was sent. Review settings and try again manually.")

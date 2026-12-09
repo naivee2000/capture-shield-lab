@@ -57,6 +57,9 @@ import CaptureCore
     var addAction: (() -> Void)?
     var discardAction: (() -> Void)?
     var sourceAction: (() -> Void)?
+    var sourceLost: (() -> Void)?
+    var sourceReadFailed: ((any Error) -> Void)?
+    var settingsOpened: (() -> Void)?
     var languageAction: (() -> Void)?
     let languageState = NSTextField(labelWithString: "Not checked")
     var closeAction: (() -> Void)?
@@ -118,6 +121,7 @@ import CaptureCore
         record.setAccessibilityIdentifier("speech-record"); discard.setAccessibilityIdentifier("speech-cancel")
         review.setAccessibilityIdentifier("speech-review"); add.setAccessibilityIdentifier("speech-add")
         summary.setAccessibilityIdentifier("speech-summary"); status.setAccessibilityIdentifier("speech-status")
+        details.setAccessibilityIdentifier("speech-details"); details.setAccessibilityValue("Information")
         result.setAccessibilityIdentifier("speech-text"); settings.setAccessibilityIdentifier("speech-settings")
         for control in [source, language, refresh, prepare, close, record, add, discard, review, settings, details] as [NSControl] {
             control.controlSize = .small; control.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
@@ -134,7 +138,7 @@ import CaptureCore
         let row = NSStackView(views: [record, summary, clock, review, discard, settings, details, close]); row.spacing = 6
         row.heightAnchor.constraint(equalToConstant: 28).isActive = true
         settingsRow = NSStackView(views: [source, sourceButton, language, languageSegments, refresh, prepare, languageState]); settingsRow.spacing = 8
-        status.font = .systemFont(ofSize: 12); status.maximumNumberOfLines = 3
+        status.font = .systemFont(ofSize: 12); status.maximumNumberOfLines = 0
         status.setAccessibilityLabel("Transcription details")
         result.isEditable = false; result.isSelectable = true; result.font = .systemFont(ofSize: 13)
         result.isRichText = false; result.importsGraphics = false; result.allowsUndo = true
@@ -196,8 +200,9 @@ import CaptureCore
     func showMessage(_ text: String, error: Bool = false) {
         self.error = error; status.stringValue = text; details.toolTip = legacy ? nil : text
         details.image = NSImage(systemSymbolName: error ? "exclamationmark.circle" : "info.circle", accessibilityDescription: "Transcription details")
+        details.setAccessibilityValue(error ? "Warning" : "Information")
         if phase == .idle { summary.stringValue = busy ? "Preparing…" : (error ? "Needs attention" : "Ready · \(sourceName)") }
-        if error && phase == .ready { summary.stringValue = "Review required" }
+        if phase == .ready { summary.stringValue = error ? "Review required" : "Transcript retained" }
         if phase == .preparing { summary.stringValue = text }
         refreshLayout()
     }
@@ -249,7 +254,9 @@ import CaptureCore
         allApps.isHidden = openChoice != .all && openChoice != .source
         allApps.title = openChoice == .all ? "Done" : "All apps…"
         let pickerExtras: CGFloat = (allApps.isHidden ? 0 : 26) + (searchRow.isHidden ? 0 : 28)
-        let next = Self.compactHeight + pickerExtras + (settingsExpanded ? 32 : 0) + (detailsExpanded ? 56 : 0)
+        let detailBounds = NSRect(x: 0, y: 0, width: max(200, bounds.width - 16), height: .greatestFiniteMagnitude)
+        let detailHeight = detailsExpanded ? max(56, ceil(status.cell?.cellSize(forBounds: detailBounds).height ?? 0) + 8) : 0
+        let next = Self.compactHeight + pickerExtras + (settingsExpanded ? 32 : 0) + detailHeight
             + (transcriptExpanded ? editorHeight.constant + 32 : 0) + (openChoice == nil ? 0 : choices.listHeight + 4)
             + (result.actions.isHidden ? 0 : 28)
         if preferredHeight != next { preferredHeight = next; heightChanged?() }
@@ -301,7 +308,8 @@ import CaptureCore
             } catch {
                 guard !Task.isCancelled, let self else { return }
                 self.opening = nil
-                self.showMessage(error.localizedDescription, error: true)
+                if let sourceReadFailed = self.sourceReadFailed { sourceReadFailed(error) }
+                else { self.showMessage(error.localizedDescription, error: true) }
                 self.detailsExpanded = true; self.refreshLayout()
             }
         }
@@ -363,6 +371,7 @@ import CaptureCore
     @objc func toggleSettings() {
         closeChoices()
         settingsExpanded.toggle(); transcriptExpanded = false; detailsExpanded = false; refreshLayout()
+        if settingsExpanded { settingsOpened?() }
     }
     @objc func toggleTranscript() {
         closeChoices()
@@ -394,6 +403,7 @@ import CaptureCore
         rebuildMenu(); refreshLayout(); sourceAction?()
     }
     func setSources(_ sources: [AudioSource], savedBundle: String?) {
+        let hadSelection = selectedAudioSource != nil
         closeChoices(); savedSourceBundle = savedBundle
         catalog = AudioSourceCatalog(sources)
         if let previous = selectedAudioSource {
@@ -404,6 +414,7 @@ import CaptureCore
         }
         loadedSources = true
         rebuildMenu(); refreshLayout()
+        if hadSelection && selectedAudioSource == nil { sourceLost?() }
     }
     private func rebuildMenu() {
         let menu = NSMenu()

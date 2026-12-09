@@ -3,7 +3,9 @@
 A native ChatGPT web window and a separate macOS capture-protection lab. Can the window remain visible locally while disappearing from a full-display capture?
 
 **Experimental. No universal invisibility claim.**
-**Version 0.6.13 / build 22** lets you crop, press Return to attach, then press Return again when the chat is ready. You may prepare the next crop during upload. Unverified past attachments stay available for explicit review. [Image handoff and verification](docs/image-handoff-0613.md)
+**Version 0.6.14 / build 23** updates the transcription details when a meeting app exits or you select another source or language. Open audio settings to check the selected language on this Mac. Prepare language is explicit. Replacing a source preserves recovered text for review.
+
+Version 0.6.13 / build 22 lets you crop, press Return to attach, then press Return again when the chat is ready. You may prepare the next crop during upload. Unverified past attachments stay available for explicit review. [Image handoff and verification](docs/image-handoff-0613.md)
 
 **Version 0.6.12 / build 21** adds a six-app audio shortlist. Open Transcription → Audio settings → Audio source. The picker lists your selected running app first, then your local favorites, apps with active output streams and common meeting clients. **All apps…** searches every capturable application by name or known alias. Click its star to save a favorite, then click a row or press Return to select it. Esc cancels. Picking a source never starts recording. For Meet, choose the browser hosting the call; its other tabs can also contribute audio. [Source selection and validation](docs/audio-source-shortlist.md)
 

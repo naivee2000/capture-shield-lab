@@ -22,6 +22,7 @@ import XCTest
         }
         app.launchEnvironment["CAPTURESHIELD_UI_METADATA"] = metadataURL.path
         if name.contains("CropThreeImages") { app.launchEnvironment["CAPTURESHIELD_UI_DELAYED_RETAKE"] = "1" }
+        if name.contains("SourceExitDetails") { app.launchEnvironment["CAPTURESHIELD_UI_SOURCE_EXIT"] = "1" }
         testToken = UUID().uuidString
         let seed: [String: Any] = ["token": testToken, "compact": name.contains("Compact"),
                                   "speechFailure": name.contains("RetainedError"),
@@ -600,6 +601,53 @@ import XCTest
         waitText("Images: 0 · Sends: 0")
     }
 
+    func testSourceExitDetailsRecoverInBothModes() throws {
+        editor.click(); editor.typeText("Keep source exit draft")
+        click("toolbar-transcript")
+        wait("Initial sources ready") { self.mainWindow()["speechSourceSelected"] as? Bool == true }
+        let status = app.staticTexts["speech-status"].firstMatch
+        func hasDetail(_ text: String) -> Bool {
+            status.isHittable && ((status.value as? String ?? "").contains(text) || status.label.contains(text))
+        }
+        func pick(_ name: String, legacy: Bool) {
+            let source = legacy ? app.buttons["speech-inline-source"].firstMatch : app.popUpButtons["Audio source application"].firstMatch
+            if !source.isHittable { click("speech-settings") }
+            source.click()
+            if legacy { click("speech-all-apps") } else { menuClick("All apps…") }
+            let search = app.textViews["speech-source-search"].firstMatch
+            search.click(); search.typeText(name)
+            wait("Unique source matches") { self.mainWindow()["speechChoiceCount"] as? Int == 1 }
+            search.typeKey(XCUIKeyboardKey.return, modifierFlags: [])
+            wait("Confirmed replacement") { source.value as? String == name }
+        }
+        for legacy in [false, true] {
+            let host = try backgroundHost()
+            mainUI.radioButtons[legacy ? "Legacy" : "Normal"].click()
+            pick("QA meeting source", legacy: legacy)
+            if legacy {
+                click("speech-record")
+                wait("Fixture recording started") { self.mainWindow()["speechPhase"] as? String == "recording" }
+            }
+            host.activate(); host.typeKey("q", modifierFlags: .command)
+            XCTAssertTrue(host.wait(for: .notRunning, timeout: 10))
+            wait("Source exit delivered") {
+                self.mainWindow()["speechSourceSelected"] as? Bool == false &&
+                    self.mainWindow()["speechPhase"] as? String == (legacy ? "ready" : "idle")
+            }
+            if !status.isHittable { click("speech-details") }
+            XCTAssertTrue(hasDetail("Select a source"))
+            pick("Second synthetic source", legacy: legacy)
+            click("speech-details")
+            wait("Details now identify the new selection") { hasDetail("Second synthetic source") && !hasDetail("Select a source") }
+            if legacy { XCTAssertTrue(hasDetail("Review")) }
+            XCTAssertEqual(mainWindow()["speechPhase"] as? String, legacy ? "ready" : "idle")
+            click("speech-record")
+            wait("Only manual Record starts the new source") { self.mainWindow()["speechPhase"] as? String == "recording" }
+            click("speech-cancel")
+            wait("Manual recording settled") { self.mainWindow()["speechPhase"] as? String == (legacy ? "ready" : "idle") }
+        }
+        draftContains("Keep source exit draft"); waitText("Images: 0 · Sends: 0")
+    }
     func testSpeechUIAppendCancelAndPreserveImage() throws {
         editor.click(); editor.typeText("Existing speech draft")
         loadImage(); click("image-add"); waitText("Images: 1 · Sends: 0")
